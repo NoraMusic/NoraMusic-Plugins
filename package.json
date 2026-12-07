@@ -1,0 +1,13 @@
+{
+  "name": "noramusic-plugins",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "build:examples": "node tools/examples.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

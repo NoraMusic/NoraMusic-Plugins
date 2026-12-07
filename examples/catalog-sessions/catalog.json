@@ -1,0 +1,12 @@
+{
+  "playlist": {
+    "playlistId": "nora-open-sessions",
+    "title": "Nora 试听选集",
+    "description": "用于验证联网、分页、封面和 LX 播放。曲目共用一段合成音频。"
+  },
+  "tracks": [
+    { "id": "nora-session-1", "title": "Nora 试听一" },
+    { "id": "nora-session-2", "title": "Nora 试听二" },
+    { "id": "nora-session-3", "title": "Nora 试听三" }
+  ]
+}
