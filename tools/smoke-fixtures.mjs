@@ -44,7 +44,11 @@ module.exports.setup = (ctx) => setupStudio({
 };
 const sessions = {
   ...sessionsExample,
-  source: sessionsExample.source.replace("        const { tracks } = await getCatalog();", `        if (query === 'Nora unauthorized origin') {
+  source: sessionsExample.source
+    .replace('async function getCatalog() {', 'async function getCatalog(continuation = false) {')
+    .replace('url: `${base}catalog-sessions/catalog.json`,', 'url: `${base}catalog-sessions/catalog.json${continuation ? "?continuation=1" : ""}`,')
+    .replace(/(async getPlaylist\(input\) \{\s+const \{ tracks, playlist \} = )await getCatalog\(\);/, '$1await getCatalog(input.cursor !== null);')
+    .replace("        const { tracks } = await getCatalog();", `        if (query === 'Nora unauthorized origin') {
           await net.request('catalog.read', { url: 'https://unapproved-catalog.noramusic.example/catalog.json' });
         }
         if (query === 'Nora oversized response') {
