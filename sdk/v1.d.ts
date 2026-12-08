@@ -79,6 +79,55 @@ export interface CatalogPlugin {
   migrate?(input: { fromSchemaVersion: number; toSchemaVersion: number; kv: PluginKV }): MaybePromise<void>;
 }
 
+export interface SourceMedia {
+  url: string;
+  headers?: Record<string, string>;
+  expiresAt?: number;
+  quality?: Quality;
+}
+
+export type SourceDeclaration = {
+  platforms: Record<string, Quality[]>;
+  mediaPermission: string;
+} & (
+  | { protocol: 'lx'; requestPermission?: string }
+  | { protocol: 'ceru-v3'; providerId: string }
+);
+
+export interface CeruTrackRef {
+  pluginId: string;
+  providerId: string;
+  id: string;
+  kind: 'track';
+  scope: 'provider';
+  data: { platform: string };
+}
+
+export type CeruResolveResult = ({ ok: true } & SourceMedia) | { ok: false; code: string; message: string };
+
+export interface CeruSourceContext {
+  plugin: Readonly<{ id: string; name: string; version: string }>;
+  config: { get(): Promise<Json> };
+  providers: {
+    register(providerId: string, provider: {
+      tracks: { resolve(ref: CeruTrackRef, quality: Quality, operation: CallContext): MaybePromise<CeruResolveResult> };
+    }): void;
+  };
+  playback: { failure(error: { code: string; message: string }): Extract<CeruResolveResult, { ok: false }> };
+  http: {
+    request(input: {
+      permissionKey: string;
+      url: string;
+      method?: 'GET' | 'POST';
+      headers?: Record<string, string>;
+      json?: Json;
+      responseType?: 'text' | 'json';
+      operation?: CallContext;
+    }): Promise<{ status: number; headers: Record<string, string>; body: Json }>;
+  };
+  log: PluginContext['log'];
+}
+
 declare global {
   function definePlugin<T extends CatalogPlugin>(plugin: T): T;
 }

@@ -4,7 +4,7 @@
  * @version 1.0.0
  * @author NoraMusic
  */
-const tone = 'https://raw.githubusercontent.com/mynora-dot/NoraMusic-Plugins/main/examples/demo-media/tone.wav';
+const tone = 'https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/main/examples/demo-media/tone.wav';
 const capability = { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] };
 
 lx.on(lx.EVENT_NAMES.request, ({ source, action, info }) => {

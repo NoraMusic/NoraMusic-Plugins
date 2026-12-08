@@ -7,6 +7,7 @@ import { parseArgs, promisify } from 'node:util';
 import { pack, readSource } from './nmp.mjs';
 
 export const examples = fileURLToPath(new URL('../examples/', import.meta.url));
+export const sourcePlugins = ['luoxue', 'ceru'].map((name) => fileURLToPath(new URL(`../sources/${name}/`, import.meta.url)));
 export const pluginFolders = ['catalog-studio', 'catalog-sessions'];
 const run = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -29,7 +30,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     typescript: { type: 'boolean' },
   } });
   const destination = resolve(values.out);
-  const artifacts = await Promise.all(pluginFolders.map(async (folder) => pack(await readSource(join(examples, folder)))));
+  const folders = [...pluginFolders.map((folder) => join(examples, folder)), ...sourcePlugins];
+  const artifacts = await Promise.all(folders.map(async (folder) => pack(await readSource(folder))));
   if (values.typescript) artifacts.push(pack(await buildTypeScriptExample(join(destination, 'catalog-typescript-build'))));
   await mkdir(destination, { recursive: true });
   await Promise.all([

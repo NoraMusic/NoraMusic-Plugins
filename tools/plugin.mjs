@@ -16,8 +16,10 @@ const [command, ...args] = process.argv.slice(2);
 try {
   if (!Object.hasOwn(commands, command)) throw new Error('Use validate, pack, keygen, release or verify-release');
   const flags = [...new Set([...commands[command], ...(command === 'pack' ? ['key'] : []), ...(command === 'release' ? ['index'] : [])])];
-  const { values } = parseArgs({ args, options: Object.fromEntries(flags.map((flag) =>
-    [flag, { type: 'string', multiple: command === 'release' && flag === 'plugin' }])) });
+  const options = Object.fromEntries(flags.map((flag) =>
+    [flag, { type: 'string', multiple: command === 'release' && flag === 'plugin' }]));
+  if (command === 'verify-release') options['check-downloads'] = { type: 'boolean' };
+  const { values } = parseArgs({ args, options });
   for (const flag of commands[command]) if (!values[flag]) throw new Error(`Missing --${flag}`);
 
   if (command === 'validate') {
@@ -38,9 +40,12 @@ try {
     await writeFile(values.out, json([record]), { flag: 'wx' });
     console.log(`Wrote the public publisher record to ${values.out}`);
   } else if (command === 'verify-release') {
-    const checked = await verifyRelease({ index: values.index, previous: values.against, publisherRecords: values.publishers });
+    const checked = await verifyRelease({
+      index: values.index, previous: values.against, publisherRecords: values.publishers, checkDownloads: values['check-downloads'],
+    });
     for (const { file, sha256, keyId } of checked) console.log(`${sha256}  ${file}  Ed25519 ${keyId}`);
     console.log(`Verified ${checked.length} signed package(s) and registry history`);
+    if (values['check-downloads']) console.log(`Verified ${checked.length} public download(s)`);
   } else {
     const key = await loadSigningKey(values.key);
     const sources = await Promise.all(values.plugin.map(readSource));

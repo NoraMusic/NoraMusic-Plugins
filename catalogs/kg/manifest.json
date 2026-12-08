@@ -1,0 +1,48 @@
+{
+  "formatVersion": 1,
+  "apiVersion": 1,
+  "id": "com.noramusic.catalog.kg",
+  "publisherId": "com.noramusic",
+  "name": "酷狗音乐曲库",
+  "description": "接入酷狗音乐主页精选、飙升与 TOP500 榜单、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+  "version": "1.0.0",
+  "minAppVersion": "0.1.0",
+  "kind": "catalog",
+  "entry": "index.js",
+  "storageSchemaVersion": 1,
+  "providers": [
+    {
+      "key": "kg",
+      "platforms": ["kg"],
+      "methods": ["search", "discover", "getPlaylist"],
+      "discoverSections": ["recommend", "ranks", "playlists"]
+    }
+  ],
+  "permissions": [
+    {
+      "key": "api",
+      "name": "net.https",
+      "required": true,
+      "origins": [
+        "https://songsearch.kugou.com",
+        "https://m.kugou.com",
+        "https://mobilecdnbj.kugou.com"
+      ],
+      "reason": "获取酷狗音乐推荐歌单、排行榜、歌单详情与歌曲搜索结果"
+    },
+    {
+      "key": "artwork",
+      "name": "net.https",
+      "required": true,
+      "origins": [
+        "https://imge.kugou.com",
+        "https://imgessl.kugou.com",
+        "https://singerimg.kugou.com",
+        "https://p1.kgimg.com",
+        "https://p2.kgimg.com",
+        "https://p3.kgimg.com"
+      ],
+      "reason": "加载酷狗音乐专辑与歌单封面图片"
+    }
+  ]
+}

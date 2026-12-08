@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { examples } from '../tools/examples.mjs';
+import { examples, sourcePlugins } from '../tools/examples.mjs';
 import { mergeRegistry, pack, publisherRecord, readSource, registryEntry } from '../tools/nmp.mjs';
 import { verifyRelease } from '../tools/verify-release.mjs';
 
@@ -39,15 +39,23 @@ test('a release keeps prior versions and rejects changed bytes under an existing
   assert.throws(() => mergeRegistry(current, [changed]), /immutable/);
 });
 
+test('both music source packages sign as source entries and must declare playback network permission', async () => {
+  const packages = await Promise.all(sourcePlugins.map(readSource));
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const entries = packages.map((source) => registryEntry(pack(source, privateKey), 'https://example.org/v1/'));
+  const index = mergeRegistry({ schemaVersion: 1, entries: [] }, entries);
+  assert.deepEqual(index.entries.map(({ id, kind }) => [id, kind]), [
+    ['com.noramusic.source.ceru', 'source'],
+    ['com.noramusic.source.luoxue', 'source'],
+  ]);
+  for (const source of packages) {
+    const permissions = source.manifest.permissions.map((permission) => ({ ...permission, required: false }));
+    assert.throws(() => pack({ ...source, manifest: { ...source.manifest, permissions } }, privateKey), /required HTTPS permission/);
+  }
+});
+
 test('release verification requires every new asset, its desktop signature, and unchanged history', async (t) => {
-  const scratch = await realpath(tmpdir());
-  const root = await mkdtemp(join(scratch, 'nora-verify-release-'));
-  t.after(async () => {
-    const resolved = await realpath(root);
-    if (resolved === root && dirname(resolved) === scratch && basename(resolved).startsWith('nora-verify-release-')) {
-      await rm(resolved, { recursive: true, force: true });
-    }
-  });
+  const root = await releaseTestDirectory(t);
   const stage = join(root, 'stage');
   const index = join(stage, 'registry.json');
   const previous = join(root, 'registry.json');
@@ -90,6 +98,61 @@ test('release verification requires every new asset, its desktop signature, and 
   await writeIndex([oldEntry, registryEntry(changed, 'https://example.org/v2/')]);
   await assert.rejects(verifyStage(), /Publisher changed/);
 });
+
+test('public download checks use the official release redirect and reject unavailable or changed bytes', async (t) => {
+  const root = await releaseTestDirectory(t);
+  const stage = join(root, 'stage');
+  const index = join(stage, 'registry.json');
+  const previous = join(root, 'registry.json');
+  const publisherRecords = join(root, 'publishers.json');
+  const source = await readSource(join(examples, 'catalog-studio'));
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const signed = pack(source, privateKey);
+  const entry = registryEntry(signed, 'https://github.com/NoraMusic/NoraMusic-Plugins/releases/download/v1.0.0/');
+  const asset = 'https://release-assets.githubusercontent.com/demo/signed-file?token=fixture';
+  await mkdir(stage);
+  await Promise.all([
+    writeFile(index, JSON.stringify({ schemaVersion: 1, entries: [entry] })),
+    writeFile(previous, JSON.stringify({ schemaVersion: 1, entries: [] })),
+    writeFile(publisherRecords, JSON.stringify([publisherRecord(source.manifest.publisherId, 'Local test', privateKey)])),
+    writeFile(join(stage, signed.fileName), signed.bytes),
+  ]);
+
+  const requests = [];
+  const verifyDownload = (respond, redirect = asset) => verifyRelease({
+    index, previous, publisherRecords, checkDownloads: true,
+    fetchPackage: async (url, options) => {
+      assert.equal(options.redirect, 'manual');
+      assert.equal(options.headers.authorization, undefined);
+      requests.push(url.href);
+      if (url.href === entry.url) return Response.redirect(redirect, 302);
+      assert.equal(url.href, asset);
+      return respond();
+    },
+  });
+  await verifyDownload(() => new Response(signed.bytes));
+  assert.deepEqual(requests.splice(0), [entry.url, asset]);
+
+  const changed = Buffer.from(signed.bytes);
+  changed[0] ^= 1;
+  await assert.rejects(verifyDownload(() => new Response(changed)), /size or SHA-256 does not match/);
+  await assert.rejects(verifyDownload(() => new Response(null, { status: 404 })), /HTTP 404/);
+  requests.length = 0;
+  await assert.rejects(verifyDownload(() => new Response(signed.bytes), 'https://unrelated.example/file'), /Unexpected GitHub Release redirect/);
+  assert.deepEqual(requests, [entry.url]);
+});
+
+async function releaseTestDirectory(t) {
+  const scratch = await realpath(tmpdir());
+  const root = await mkdtemp(join(scratch, 'nora-verify-release-'));
+  t.after(async () => {
+    const resolved = await realpath(root);
+    if (resolved === root && dirname(resolved) === scratch && basename(resolved).startsWith('nora-verify-release-')) {
+      await rm(resolved, { recursive: true, force: true });
+    }
+  });
+  return root;
+}
 
 function zipStoredFiles(bytes) {
   const entries = new Map();

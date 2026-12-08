@@ -1,0 +1,28 @@
+{
+  "formatVersion": 1,
+  "apiVersion": 1,
+  "id": "com.noramusic.source.ceru",
+  "publisherId": "com.noramusic.examples",
+  "name": "澜音音源",
+  "description": "使用澜音 v3 music.resolve@1 协议播放 NoraMusic 示例曲目。",
+  "version": "1.0.0",
+  "minAppVersion": "0.1.0",
+  "kind": "source",
+  "entry": "index.js",
+  "storageSchemaVersion": 0,
+  "source": {
+    "protocol": "ceru-v3",
+    "providerId": "nora-demo",
+    "platforms": { "kw": ["128k"], "tx": ["128k"] },
+    "mediaPermission": "media.read"
+  },
+  "permissions": [
+    {
+      "key": "media.read",
+      "name": "net.https",
+      "required": true,
+      "origins": ["https://raw.githubusercontent.com"],
+      "reason": "获取 NoraMusic 示例曲目的音频。"
+    }
+  ]
+}

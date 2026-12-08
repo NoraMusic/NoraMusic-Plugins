@@ -1,0 +1,44 @@
+{
+  "formatVersion": 1,
+  "apiVersion": 1,
+  "id": "com.noramusic.catalog.wy",
+  "publisherId": "com.noramusic",
+  "name": "网易云音乐曲库",
+  "description": "接入网易云音乐主页推荐、官方榜单、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+  "version": "1.0.0",
+  "minAppVersion": "0.1.0",
+  "kind": "catalog",
+  "entry": "index.js",
+  "storageSchemaVersion": 1,
+  "providers": [
+    {
+      "key": "wy",
+      "platforms": ["wy"],
+      "methods": ["search", "discover", "getPlaylist"],
+      "discoverSections": ["recommend", "ranks", "playlists"]
+    }
+  ],
+  "permissions": [
+    {
+      "key": "api",
+      "name": "net.https",
+      "required": true,
+      "origins": [
+        "https://music.163.com"
+      ],
+      "reason": "获取网易云音乐推荐歌单、排行榜、歌单详情与歌曲搜索结果"
+    },
+    {
+      "key": "artwork",
+      "name": "net.https",
+      "required": true,
+      "origins": [
+        "https://p1.music.126.net",
+        "https://p2.music.126.net",
+        "https://p3.music.126.net",
+        "https://p4.music.126.net"
+      ],
+      "reason": "加载网易云音乐歌曲与歌单封面图片"
+    }
+  ]
+}

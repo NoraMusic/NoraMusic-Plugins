@@ -8,6 +8,9 @@ const stableVersion = /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/;
 const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const methods = ['search', 'discover', 'getPlaylist'];
 const sections = ['recommend', 'ranks', 'playlists'];
+const qualities = ['flac24bit', 'flac', '320k', '128k'];
+const lxPlatforms = ['kw', 'kg', 'tx', 'wy', 'mg', 'qs'];
+const kinds = ['catalog', 'source'];
 const fingerprint = /^[0-9a-f]{64}$/;
 export const MAX_REGISTRY_BYTES = 512 * 1024;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -147,7 +150,7 @@ export function mergeRegistry(registry, entries) {
   for (const entry of [...registry.entries, ...entries]) {
     if (!entry || typeof entry !== 'object') throw new Error('Invalid v1 registry entry');
     const { id, version, publisherId, keyId, sha256, sizeBytes } = entry;
-    if (!packageId(id) || !packageId(publisherId) || !stable(version) || !stable(entry.minAppVersion)
+    if (!packageId(id) || !packageId(publisherId) || !stable(version) || !stable(entry.minAppVersion) || !kinds.includes(entry.kind)
       || entry.apiVersion !== 1 || typeof keyId !== 'string' || !fingerprint.test(keyId)
       || typeof sha256 !== 'string' || !fingerprint.test(sha256)
       || !Number.isInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > 10 * 1024 * 1024
@@ -181,20 +184,20 @@ function isIpLiteral(host) {
 }
 
 function validateManifest(value) {
-  if (value?.formatVersion !== 1 || value.apiVersion !== 1 || value.kind !== 'catalog'
+  if (value?.formatVersion !== 1 || value.apiVersion !== 1 || !kinds.includes(value.kind)
     || !packageId(value.id) || !packageId(value.publisherId) || !name(value.name, 120)
     || value.description !== undefined && (typeof value.description !== 'string' || value.description.length > 1000)
     || !stable(value.version) || !stable(value.minAppVersion)
     || !Number.isSafeInteger(value.storageSchemaVersion) || value.storageSchemaVersion < 0
     || !validPath(value.entry) || !value.entry.endsWith('.js')) {
-    throw new Error('Invalid .nmp v1 catalog manifest');
+    throw new Error('Invalid .nmp v1 manifest');
   }
-  if (!list(value.providers, 16, (provider) => provider && packageId(provider.key)
+  if (value.kind === 'catalog' && (!list(value.providers, 16, (provider) => provider && packageId(provider.key)
     && list(provider.platforms, 32, packageId) && unique(provider.platforms)
     && list(provider.methods, methods.length, (method) => methods.includes(method)) && unique(provider.methods)
     && (provider.discoverSections === undefined || provider.methods.includes('discover')
       && list(provider.discoverSections, sections.length, (section) => sections.includes(section)) && unique(provider.discoverSections)))
-    || !unique(value.providers.map(({ key }) => key))) {
+    || !unique(value.providers.map(({ key }) => key)))) {
     throw new Error('Invalid or duplicate Provider declaration');
   }
   if (value.permissions !== undefined && (!list(value.permissions, 32, (permission) => permission
@@ -207,6 +210,32 @@ function validateManifest(value) {
       } catch { return false; }
     }) && unique(permission.origins)) || !unique(value.permissions.map(({ key }) => key)))) {
     throw new Error('Invalid or duplicate HTTPS permission');
+  }
+  if (value.kind === 'source') validateSourceManifest(value);
+  else if (value.source !== undefined) throw new Error('Only source packages declare a resolver');
+}
+
+function validateSourceManifest({ source, permissions = [], providers, storageSchemaVersion }) {
+  if (providers !== undefined || storageSchemaVersion !== 0 || !source
+    || !['lx', 'ceru-v3'].includes(source.protocol)
+    || !source.platforms || typeof source.platforms !== 'object' || Array.isArray(source.platforms)) {
+    throw new Error('Invalid source declaration');
+  }
+  const platforms = Object.entries(source.platforms);
+  if (!list(platforms, 32, ([platform, values]) => packageId(platform)
+    && (source.protocol !== 'lx' || lxPlatforms.includes(platform))
+    && list(values, qualities.length, (quality) => qualities.includes(quality)) && unique(values))) {
+    throw new Error('Invalid source platform or quality');
+  }
+  if (source.protocol === 'ceru-v3' ? !packageId(source.providerId) : source.providerId !== undefined) {
+    throw new Error('Only a Ceru v3 source requires a provider ID');
+  }
+  if (!permissions.some(({ key, required }) => key === source.mediaPermission && required === true)) {
+    throw new Error('A source needs a required HTTPS permission for its media');
+  }
+  if (source.requestPermission !== undefined && (source.protocol !== 'lx'
+    || !permissions.some(({ key }) => key === source.requestPermission))) {
+    throw new Error('LX requestPermission must reference a declared HTTPS permission');
   }
 }
 

@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { buildTypeScriptExample, examples, pluginFolders } from './examples.mjs';
+import { buildTypeScriptExample, examples, pluginFolders, sourcePlugins } from './examples.mjs';
 import { json, mergeRegistry, pack, publisherRecord, readSource, registryEntry } from './nmp.mjs';
 import { verifyRelease } from './verify-release.mjs';
 
@@ -13,6 +13,7 @@ const { values: { out, typescript } } = parseArgs({ options: {
 if (!out) throw new Error('Pass --out with a temporary fixture directory');
 const destination = resolve(out);
 const [studioExample, sessionsExample] = await Promise.all(pluginFolders.map((folder) => readSource(join(examples, folder))));
+const sourcePackages = await Promise.all(sourcePlugins.map(readSource));
 const studio = {
   manifest: {
     ...studioExample.manifest,
@@ -95,7 +96,11 @@ await Promise.all([
   stage('broken', [pack(broken, privateKey), signedSessions]),
   stage('timeout', [pack(neverReady, privateKey), signedSessions]),
   stage('upgrade', [pack(upgradeWithPermission, privateKey), signedSessions]),
-  stageOfficialReleases([studioExample, sessionsExample]),
+  stageOfficialReleases([studioExample, sessionsExample, ...sourcePackages]),
+  ...sourcePackages.map(async (source) => {
+    const { fileName, bytes } = pack(source.manifest.source.protocol === 'ceru-v3' ? withSampleLookup(source) : source, privateKey);
+    await writeFile(join(destination, fileName), bytes);
+  }),
   ...(typescript ? [stageTypeScriptExample(privateKey)] : []),
   writeFile(join(destination, 'trusted-publishers.json'), json([record, otherPublisher])),
   copyExample('lx/nora-sample.js', 'nora-sample.js'),
@@ -124,6 +129,24 @@ await Promise.all([
   copyExample('demo-media/tone.wav', 'tone.wav'),
 ]);
 
+function withSampleLookup(source) {
+  const permission = {
+    key: 'sample.lookup', name: 'net.https', required: true,
+    origins: ['https://raw.githubusercontent.com'], reason: '测试受权限约束的解址请求。',
+  };
+  return {
+    manifest: { ...source.manifest, permissions: [...source.manifest.permissions, permission] },
+    source: source.source.replace('resolve(ref, quality)', 'async resolve(ref, quality)')
+      .replace('return { ok: true, url: media,', `const response = await ctx.http.request({
+          url: media.replace('tone.wav', 'lookup.json'), permissionKey: '${permission.key}', responseType: 'json',
+        });
+        if (response.status !== 200 || typeof response.body?.url !== 'string') {
+          return ctx.playback.failure({ code: 'UNAVAILABLE', message: 'No sample lookup result' });
+        }
+        return { ok: true, url: response.body.url,`),
+  };
+}
+
 async function stageTypeScriptExample(key) {
   const source = await buildTypeScriptExample(join(destination, 'catalog-typescript-build'));
   const { bytes, fileName } = pack(source, key);
@@ -142,27 +165,45 @@ async function stage(name, artifacts, lieAboutKey = false) {
 async function stageOfficialReleases(sources) {
   const { privateKey: officialKey } = generateKeyPairSync('ed25519');
   const empty = { schemaVersion: 1, entries: [] };
-  const releases = 'https://github.com/mynora-dot/NoraMusic-Plugins/releases/download/';
+  const releases = 'https://github.com/NoraMusic/NoraMusic-Plugins/releases/download/';
   const first = sources.map((source) => pack(source, officialKey));
+  const rejected = sources.filter(({ manifest }) => manifest.kind === 'source').map((source) => {
+    const [major, minor, patch] = source.manifest.version.split('.').map(Number);
+    return pack({
+      manifest: { ...source.manifest, version: `${major}.${minor}.${patch + 1}` },
+      source: source.manifest.source.protocol === 'lx'
+        ? "lx.on(lx.EVENT_NAMES.request, () => { throw Error('Missing LX initialization'); });"
+        : `${source.source}\nexports.manifest.provides.providers[0].qualities = ['320k'];\n`,
+    }, officialKey);
+  });
   const next = sources.map((source) => {
     const [major, minor, patch] = source.manifest.version.split('.').map(Number);
-    return pack({ ...source, manifest: { ...source.manifest, version: `${major}.${minor}.${patch + 1}` } }, officialKey);
+    const isSource = source.manifest.kind === 'source';
+    const increment = isSource ? 2 : 1;
+    return pack({
+      manifest: { ...source.manifest, version: `${major}.${minor}.${patch + increment}` },
+      source: isSource ? source.source.replace('/demo-media/tone.wav', '/demo-media/tone-alternate.wav') : source.source,
+    }, officialKey);
   });
   const initial = mergeRegistry(empty, first.map((artifact) => registryEntry(artifact, `${releases}official-preview/`)));
-  const updated = mergeRegistry(initial,
+  const incompatible = mergeRegistry(initial,
+    rejected.map((artifact) => registryEntry(artifact, `${releases}official-preview-rejected/`)));
+  const updated = mergeRegistry(incompatible,
     next.map((artifact) => registryEntry(artifact, `${releases}official-preview-update/`)));
   const publisher = publisherRecord(studio.manifest.publisherId, 'NoraMusic official store preview', officialKey);
   const emptyIndex = join(destination, 'official-preview-baseline.json');
   const publisherRecords = join(destination, 'official-publishers.json');
-  const [firstIndex, nextIndex] = await Promise.all([
+  const [firstIndex, rejectedIndex, nextIndex] = await Promise.all([
     writeStage('official-preview', first, initial),
+    writeStage('official-preview-rejected', rejected, incompatible),
     writeStage('official-preview-update', next, updated),
     writeFile(emptyIndex, json(empty)),
     writeFile(publisherRecords, json([publisher])),
   ]);
   await Promise.all([
     verifyRelease({ index: firstIndex, previous: emptyIndex, publisherRecords }),
-    verifyRelease({ index: nextIndex, previous: firstIndex, publisherRecords }),
+    verifyRelease({ index: rejectedIndex, previous: firstIndex, publisherRecords }),
+    verifyRelease({ index: nextIndex, previous: rejectedIndex, publisherRecords }),
   ]);
 }
 

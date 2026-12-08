@@ -1,0 +1,55 @@
+{
+  "formatVersion": 1,
+  "apiVersion": 1,
+  "id": "com.noramusic.catalog.qs",
+  "publisherId": "com.noramusic",
+  "name": "汽水音乐曲库",
+  "description": "接入汽水音乐主页推荐、热歌与新歌榜单、精选歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+  "version": "1.0.0",
+  "minAppVersion": "0.1.0",
+  "kind": "catalog",
+  "entry": "index.js",
+  "storageSchemaVersion": 1,
+  "providers": [
+    {
+      "key": "qs",
+      "platforms": ["qs"],
+      "methods": ["search", "discover", "getPlaylist"],
+      "discoverSections": ["recommend", "ranks", "playlists"]
+    }
+  ],
+  "permissions": [
+    {
+      "key": "api",
+      "name": "net.https",
+      "required": true,
+      "origins": [
+        "https://api.qishui.com",
+        "https://api-vehicle.volcengine.com"
+      ],
+      "reason": "获取汽水音乐推荐歌单、官方榜单、歌单详情与歌曲搜索结果"
+    },
+    {
+      "key": "artwork",
+      "name": "net.https",
+      "required": true,
+      "origins": [
+        "https://p1-luna.douyinpic.com",
+        "https://p2-luna.douyinpic.com",
+        "https://p3-luna.douyinpic.com",
+        "https://p6-luna.douyinpic.com",
+        "https://p9-luna.douyinpic.com",
+        "https://p11-luna.douyinpic.com",
+        "https://p26-luna.douyinpic.com",
+        "https://p3-pc-sign.douyinpic.com",
+        "https://p9-pc-sign.douyinpic.com",
+        "https://sf1-cdn-tos.douyinstatic.com",
+        "https://p1-qishui.douyinpic.com",
+        "https://p3-qishui.douyinpic.com",
+        "https://p6-qishui.douyinpic.com",
+        "https://p9-qishui.douyinpic.com"
+      ],
+      "reason": "加载汽水音乐专辑与歌单封面图片"
+    }
+  ]
+}

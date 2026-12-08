@@ -1,4 +1,4 @@
-const base = 'https://raw.githubusercontent.com/mynora-dot/NoraMusic-Plugins/main/examples/';
+const base = 'https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/main/examples/';
 const artworkUrl = `${base}demo-media/cover.png`;
 
 module.exports = definePlugin({

@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { MAX_REGISTRY_BYTES, mergeRegistry, parsePublisherRecords, verifyReleaseArtifact } from './nmp.mjs';
 
-export async function verifyRelease({ index, previous, publisherRecords }) {
+const officialReleasePath = /^\/NoraMusic\/NoraMusic-Plugins\/releases\/download\/[^/]+\/[^/]+$/;
+
+export async function verifyRelease({ index, previous, publisherRecords, checkDownloads = false, fetchPackage = fetch }) {
   const folder = dirname(index);
   const [draft, baseline, publishers, files] = await Promise.all([
     readRegistry(index),
@@ -41,7 +44,47 @@ export async function verifyRelease({ index, previous, publisherRecords }) {
     verifyReleaseArtifact(await readFile(path), entry, publishers);
     checked.push({ file: file.name, sha256: entry.sha256, keyId: entry.keyId });
   }
+  if (checkDownloads) {
+    for (const { file } of checked) await verifyDownload(draftEntries.get(file), fetchPackage);
+  }
   return checked.sort((a, b) => a.file.localeCompare(b.file));
+}
+
+async function verifyDownload(entry, fetchPackage) {
+  const file = fileName(entry);
+  const url = new URL(entry.url);
+  if (url.origin !== 'https://github.com' || url.search || !officialReleasePath.test(url.pathname)) {
+    throw new Error(`Expected an official GitHub Release URL for ${file}`);
+  }
+  const signal = AbortSignal.timeout(20_000);
+  const request = (address) => fetchPackage(address, {
+    signal, redirect: 'manual', headers: { accept: 'application/octet-stream', 'accept-encoding': 'identity' },
+  });
+  let response = await request(url);
+  if ([301, 302, 303, 307, 308].includes(response.status)) {
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => {});
+    const asset = location && URL.parse(location, url);
+    if (!asset || asset.protocol !== 'https:' || asset.origin !== 'https://release-assets.githubusercontent.com'
+      || asset.username || asset.password || asset.hash) {
+      throw new Error(`Unexpected GitHub Release redirect for ${file}`);
+    }
+    response = await request(asset);
+  }
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Public download failed for ${file}: HTTP ${response.status}`);
+  }
+  const hash = createHash('sha256');
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > entry.sizeBytes) throw new Error(`Public download exceeds the expected size: ${file}`);
+    hash.update(chunk);
+  }
+  if (size !== entry.sizeBytes || hash.digest('hex') !== entry.sha256) {
+    throw new Error(`Public download size or SHA-256 does not match: ${file}`);
+  }
 }
 
 async function readRegistry(path) {
