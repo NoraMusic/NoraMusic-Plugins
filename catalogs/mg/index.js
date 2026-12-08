@@ -1,4 +1,5 @@
 // @nora-sdk-home
+// @nora-sdk-lyrics
 const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
@@ -86,6 +87,7 @@ function mapSong(raw) {
     album: typeof album === 'string' ? album.trim() : undefined,
     durationMs: parseDurationMs(item),
     artworkUrl: httpsUrl(img),
+    lyricHints: lyricLinks(item),
     qualities: parseQualities(item.audioFormats || item.newRateFormats || item.rateFormats),
     sourceBindings: {
       lx: {
@@ -96,6 +98,37 @@ function mapSong(raw) {
       },
     },
   };
+}
+
+function lyricUrl(value) {
+  const url = httpsUrl(value);
+  return /^https:\/\/[cd]\.musicapp\.migu\.cn\//i.test(url || '') ? url : undefined;
+}
+
+function lyricLinks(row) {
+  const lrc = lyricUrl(row?.lrcUrl) ?? lyricUrl(row?.lyricUrl);
+  const mrc = lyricUrl(row?.mrcUrl) ?? lyricUrl(row?.mrcurl);
+  const trc = lyricUrl(row?.trcUrl);
+  return lrc || mrc ? { lrc, mrc, trc } : undefined;
+}
+
+async function loadLyrics(net, links) {
+  if (!links) return null;
+  const read = async (url) => {
+    const trusted = lyricUrl(url);
+    if (!trusted) return '';
+    const response = await net.request('api', { url: trusted });
+    return response.status === 200 ? response.body : '';
+  };
+  const translation = links.trc ? read(links.trc).catch(() => '') : undefined;
+  for (const url of [links.lrc, links.mrc]) {
+    const primary = await read(url).catch(() => '');
+    if (primary) {
+      const lines = catalogLyrics.lrc(primary, await translation);
+      if (lines) return lines;
+    }
+  }
+  return null;
 }
 
 function flattenList(input) {
@@ -263,6 +296,17 @@ module.exports = definePlugin({
       fetchJson(net, `https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId=${encodeURIComponent(id)}`));
 
     catalog.register('mg', {
+      async getLyrics({ trackId, lyricHints, sourceBindings }) {
+        const fromHints = await loadLyrics(net, lyricHints).catch(() => null);
+        if (fromHints) return fromHints;
+        // Desktop's historical track key is a copyright ID. The detail API takes songId.
+        const songId = String(sourceBindings?.lx?.songId ?? trackId);
+        if (!/^\d+$/.test(songId)) return null;
+        const result = await fetchJson(net, `https://app.u.nf.migu.cn/MIGUM3.0/resource/song/by-songids/v2.0?songId=${songId}`);
+        const song = Array.isArray(result?.data) && result.data.find((item) =>
+          String(item?.songId ?? item?.id) === songId || String(item?.copyrightId) === trackId);
+        return loadLyrics(net, lyricLinks(song));
+      },
       async search({ query, cursor }) {
         const keyword = String(query || '').trim();
         if (!keyword) return { items: [], nextCursor: null };

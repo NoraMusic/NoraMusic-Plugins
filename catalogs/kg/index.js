@@ -1,4 +1,5 @@
 // @nora-sdk-home
+// @nora-sdk-lyrics
 const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
@@ -137,7 +138,7 @@ function readData(root) {
 }
 
 module.exports = definePlugin({
-  setup({ catalog, net, crypto }) {
+  setup({ catalog, net, crypto, binary }) {
     let ranksCache;
 
     function gateway(path, buildBody, headers) {
@@ -228,6 +229,26 @@ module.exports = definePlugin({
     const loadPlaylistMeta = memo((id) => fetchJson(net, `${KUGOU_API}/api/v5/special/info?specialid=${id}`).then(readData));
 
     catalog.register('kg', {
+      async getLyrics({ trackId, title, artists, durationMs }) {
+        const hash = normalizeHash(trackId);
+        if (!hash) return null;
+        const endpoint = 'https://lyrics.kugou.com';
+        const search = catalogLyrics.query({
+          ver: 1, man: 'yes', client: 'pc', keyword: `${title} ${artists.join(' ')}`,
+          hash, timelength: durationMs ?? 0, lrctxt: 1,
+        });
+        const result = await fetchJson(net, `${endpoint}/search?${search}`);
+        if (Number(result?.errcode) !== 200 || !Array.isArray(result.candidates)) throw new Error('酷狗歌词搜索失败');
+        const candidate = result.candidates.find((item) => item?.id && item.accesskey);
+        if (!candidate) return null;
+        const download = catalogLyrics.query({
+          ver: 1, client: 'pc', id: candidate.id, accesskey: candidate.accesskey, fmt: 'lrc', charset: 'utf8',
+        });
+        const lyric = await fetchJson(net, `${endpoint}/download?${download}`);
+        if (Number(lyric?.error_code) !== 0) throw new Error('酷狗歌词下载失败');
+        if (!lyric.content) return null;
+        return catalogLyrics.lrc(binary.toUtf8(binary.fromBase64(lyric.content)));
+      },
       async search({ query, cursor, limit }) {
         const keyword = String(query || '').trim();
         if (!keyword) return { items: [], nextCursor: null };

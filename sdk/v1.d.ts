@@ -32,6 +32,8 @@ export interface Track {
   artworkLookupOrigins?: Record<string, string>;
   genres?: string[];
   lyricText?: string;
+  /** Provider-owned references passed back to this provider when the track is selected. */
+  lyricHints?: Record<string, string>;
   qualities?: Quality[];
   sourceBindings?: { lx: Partial<Record<LxBindingField, string | number>> };
 }
@@ -119,6 +121,25 @@ export interface CallContext {
 
 type MaybePromise<T> = T | Promise<T>;
 
+export interface LyricsTrack {
+  platform: string;
+  trackId: string;
+  title: string;
+  artists: string[];
+  album?: string;
+  durationMs: number | null;
+  lyricHints?: Record<string, string>;
+  /** Public track identifiers retained from older catalog rows, when available. */
+  sourceBindings?: Track['sourceBindings'];
+}
+
+export interface LyricLine {
+  startMs: number;
+  endMs?: number;
+  text: string;
+  translation?: string;
+}
+
 export interface CatalogProvider {
   search?(input: PageInput & { query: string }, call: CallContext): MaybePromise<Page<Track>>;
   home?(input: HomeInput, call: CallContext): MaybePromise<HomePage>;
@@ -131,11 +152,18 @@ export interface CatalogProvider {
     includeCategories?: boolean;
   }, call: CallContext): MaybePromise<DiscoverPage>;
   getPlaylist?(input: PageInput & { playlistId: string }, call: CallContext): MaybePromise<Page<Track> & { playlist: Playlist }>;
+  /** Fetch lyrics on demand. Return null when the source has no synchronized lyrics. */
+  getLyrics?(input: LyricsTrack, call: CallContext): MaybePromise<LyricLine[] | null>;
 }
 
 export interface PluginContext {
   catalog: { register(key: string, provider: CatalogProvider): void };
   crypto: { md5(value: string): string };
+  binary: {
+    fromBase64(value: string): Uint8Array;
+    toUtf8(value: Uint8Array): string;
+    inflateZlib(value: Uint8Array): Uint8Array;
+  };
   kv: PluginKV;
   net: {
     request(permissionKey: string, input: {
@@ -143,6 +171,8 @@ export interface PluginContext {
       method?: 'GET' | 'POST';
       headers?: Record<string, string>;
       body?: string | Json;
+      /** Return the raw response bytes as Base64 instead of decoding them as UTF-8. */
+      responseEncoding?: 'utf8' | 'base64';
     }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
   };
   log: Record<'log' | 'debug' | 'info' | 'warn' | 'error', (...values: unknown[]) => void>;

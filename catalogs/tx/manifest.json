@@ -5,8 +5,8 @@
   "publisherId": "com.noramusic",
   "name": "QQ 音乐曲库",
   "description": "接入 QQ 音乐主页精选、巅峰排行榜、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
-  "version": "1.0.3",
-  "minAppVersion": "0.1.4",
+  "version": "1.0.4",
+  "minAppVersion": "0.1.5",
   "kind": "catalog",
   "entry": "index.js",
   "storageSchemaVersion": 1,
@@ -14,7 +14,7 @@
     {
       "key": "tx",
       "platforms": ["tx"],
-      "methods": ["search", "home", "getPlaylist"]
+      "methods": ["search", "home", "getPlaylist", "getLyrics"]
     }
   ],
   "permissions": [
@@ -26,7 +26,7 @@
         "https://c.y.qq.com",
         "https://u.y.qq.com"
       ],
-      "reason": "获取 QQ 音乐推荐歌单、巅峰榜、歌单详情与歌曲搜索结果"
+      "reason": "获取 QQ 音乐推荐歌单、巅峰榜、歌单详情、歌曲搜索结果与歌词"
     },
     {
       "key": "artwork",

@@ -1,4 +1,5 @@
 // @nora-sdk-home
+// @nora-sdk-lyrics
 const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
@@ -111,8 +112,33 @@ async function fetchJson(net, url) {
   return parseLooseJson(res.body);
 }
 
+function decodeLyrics(binary, body) {
+  const frame = binary.fromBase64(body);
+  if (!frame.length) return null;
+  let boundary = 0;
+  while (boundary < 1024 && boundary + 3 < frame.length) {
+    if (frame[boundary] === 13 && frame[boundary + 1] === 10 && frame[boundary + 2] === 13 && frame[boundary + 3] === 10) break;
+    boundary++;
+  }
+  const hasSeparator = boundary < 1024 && boundary + 3 < frame.length;
+  const header = binary.toUtf8(frame.subarray(0, hasSeparator ? boundary : 1024)).toLowerCase();
+  if (header.startsWith('tp=none')) return null;
+  if (!hasSeparator) throw new Error('酷我歌词响应缺少分隔符');
+  const fields = header.split('\r\n');
+  if (fields[0] !== 'tp=content' || !fields.some((field) => field === 'lrcx=0' || field === 'lrcx=1')) {
+    throw new Error('酷我歌词响应头无效');
+  }
+  let lyrics = binary.inflateZlib(frame.subarray(boundary + 4));
+  if (fields.includes('lrcx=1')) {
+    lyrics = binary.fromBase64(binary.toUtf8(lyrics));
+    const mask = 'yeelion';
+    for (let i = 0; i < lyrics.length; i++) lyrics[i] ^= mask.charCodeAt(i % mask.length);
+  }
+  return catalogLyrics.lrc(binary.toUtf8(lyrics), undefined, decodeHtml);
+}
+
 module.exports = definePlugin({
-  setup({ catalog, net }) {
+  setup({ catalog, net, binary }) {
     const classify = 'https://wapi.kuwo.cn/api/pc/classify/playlist';
     const tagParams = 'cmd=rcm_keyword_playlist&user=0&prod=kwplayer_pc_9.0.5.0&vipver=9.0.5.0&source=kwplayer_pc_9.0.5.0&loginUid=0&loginSid=0';
 
@@ -222,6 +248,17 @@ module.exports = definePlugin({
     }, 1);
 
     catalog.register('kw', {
+      async getLyrics({ trackId }) {
+        if (!/^\d+$/.test(trackId)) return null;
+        const res = await net.request('api', {
+          url: `https://mlyric.kuwo.cn/mobi.s?f=web&type=lyric&lrcx=1&rid=${trackId}&encode=utf8`,
+          headers: HEADERS,
+          responseEncoding: 'base64',
+        });
+        if (res.status === 404) return null;
+        if (res.status !== 200) throw new Error(`酷我歌词接口返回 HTTP ${res.status}`);
+        return decodeLyrics(binary, res.body);
+      },
       async search({ query, cursor, limit }) {
         const keyword = String(query || '').trim();
         if (!keyword) return { items: [], nextCursor: null };

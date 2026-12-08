@@ -1,4 +1,5 @@
 // @nora-sdk-home
+// @nora-sdk-lyrics
 const { button, feed, section, group, choices, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
 
 const HEADERS = {
@@ -87,7 +88,7 @@ async function fetchJson(net, url, options = {}) {
 }
 
 module.exports = definePlugin({
-  setup({ catalog, net }) {
+  setup({ catalog, net, binary }) {
     function musicu(payload) {
       return fetchJson(net, `https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(JSON.stringify(payload))}`);
     }
@@ -278,6 +279,16 @@ module.exports = definePlugin({
     }, 1);
 
     catalog.register('tx', {
+      async getLyrics({ trackId }) {
+        const query = `${COMMON_QS}&g_tk=5381&loginUin=0&hostUin=0&platform=yqq&songmid=${encodeURIComponent(trackId)}`;
+        const result = await fetchJson(net, `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?${query}`);
+        if (Number(result?.retcode) !== 0) throw new Error('QQ 音乐歌词请求失败');
+        if (!result.lyric) return null;
+        const decode = (value) => binary.toUtf8(binary.fromBase64(value));
+        let translation;
+        try { if (result.trans) translation = decode(result.trans); } catch { /* The main lyric is still usable. */ }
+        return catalogLyrics.lrc(decode(result.lyric), translation);
+      },
       async search({ query, cursor, limit }) {
         const keyword = String(query || '').trim();
         if (!keyword) return { items: [], nextCursor: null };

@@ -6,7 +6,7 @@ import { crc32 } from 'node:zlib';
 const id = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const stableVersion = /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/;
 const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const methods = ['search', 'home', 'discover', 'getPlaylist'];
+const methods = ['search', 'home', 'discover', 'getPlaylist', 'getLyrics'];
 const sections = ['recommend', 'ranks', 'playlists'];
 const qualities = ['flac24bit', 'flac', '320k', '128k'];
 const lxPlatforms = ['kw', 'kg', 'tx', 'wy', 'mg', 'qs'];
@@ -28,9 +28,10 @@ export async function readSource(folder) {
   const manifest = JSON.parse(utf8.decode(manifestFile));
   validateManifest(manifest);
   const entry = utf8.decode(await readInput(root, manifest.entry, 4 * 1024 * 1024));
-  const source = manifest.kind === 'catalog' && entry.split(/\r?\n/, 1)[0] === '// @nora-sdk-home'
-    ? `${await readFile(new URL('../sdk/home.js', import.meta.url), 'utf8')}\n${entry}`
-    : entry;
+  const markers = manifest.kind === 'catalog' ? entry.split(/\r?\n/, 2) : [];
+  const helpers = await Promise.all(['home', 'lyrics'].filter((name) => markers.includes(`// @nora-sdk-${name}`))
+    .map((name) => readFile(new URL(`../sdk/${name}.js`, import.meta.url), 'utf8')));
+  const source = [...helpers, entry].join('\n');
   return { manifest, source };
 }
 

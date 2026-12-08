@@ -1,4 +1,5 @@
 // @nora-sdk-home
+// @nora-sdk-lyrics
 const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
@@ -140,6 +141,21 @@ async function fetchJson(net, url, options = {}) {
   return data;
 }
 
+function qishuiLyrics(raw) {
+  if (typeof raw !== 'string') return null;
+  const lines = [];
+  for (const row of raw.split(/\r\n?|\n/)) {
+    const timing = /^\s*\[(\d{1,9}),(\d{1,9})\]/.exec(row);
+    if (!timing) continue;
+    const startMs = Number(timing[1]);
+    const endMs = startMs + Number(timing[2]);
+    const text = row.slice(timing[0].length).replace(/<-?\d+,-?\d+(?:,-?\d+)?>/g, '').trim().slice(0, 4096);
+    if (endMs <= 86_400_000 && text) lines.push({ startMs, endMs, text });
+    if (lines.length >= 2000) break;
+  }
+  return lines.length ? lines.sort((a, b) => a.startMs - b.startMs) : catalogLyrics.lrc(raw);
+}
+
 module.exports = definePlugin({
   setup({ catalog, net }) {
     const chartCache = new Map();
@@ -228,6 +244,19 @@ module.exports = definePlugin({
     });
 
     catalog.register('qs', {
+      async getLyrics({ trackId }) {
+        if (!/^\d+$/.test(trackId)) return null;
+        const res = await net.request('api', {
+          url: `https://beta-luna.douyin.com/luna/h5/seo_track?device_platform=web&track_id=${trackId}`,
+          headers: HEADERS,
+        });
+        if (res.status < 200 || res.status >= 300) throw new Error(`汽水歌词接口返回 HTTP ${res.status}`);
+        const root = JSON.parse(res.body);
+        const status = Number(root?.status_code ?? root?.status_info?.status_code ?? 0);
+        if (status === 1000091) return null;
+        if (status !== 0 || String(root?.seo_track?.track?.id) !== trackId) throw new Error('汽水歌词响应无效');
+        return qishuiLyrics(root.lyric?.content);
+      },
       async search({ query, cursor, limit }) {
         const keyword = String(query || '').trim();
         if (!keyword) return { items: [], nextCursor: null };

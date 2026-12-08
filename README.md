@@ -27,7 +27,7 @@ node tools/plugin.mjs pack --plugin sources/luoxue --out dist/com.noramusic.sour
 
 安装洛雪导入插件后，音乐源页只显示用户导入的洛雪脚本。其他音乐源插件保留在插件中心。如果之前选用了其他协议，当前在线选择会清空。旧版 NoraMusic 联调脚本会从洛雪列表隐藏。使用本地包替换同 ID 的旧版时，先从插件中心卸载旧版再导入。之后启用新版，原有自定义脚本和授权会恢复显示。
 
-运行 `node --test` 检查打包工具，运行 `node tools/examples.mjs` 构建曲库和音源示例。`node tools/catalogs.mjs` 将六个曲库打包到 `dist/catalogs`。1.0.3 及以上曲库包需要桌面端 0.1.4 或更高版本。桌面仓库的 `node scripts/smoke-desktop.mjs` 可用合成音频及测试脚本验证导入与播放。
+运行 `node --test` 检查打包工具，运行 `node tools/examples.mjs` 构建曲库和音源示例。`node tools/catalogs.mjs` 将六个曲库打包到 `dist/catalogs`。曲库 1.0.3 需要桌面端 0.1.4 或更高版本，带歌词的曲库 1.0.4 需要桌面端 0.1.5 或更高版本。桌面仓库的 `node scripts/smoke-desktop.mjs` 可用合成音频及测试脚本验证导入与播放。
 
 ## 插件开发
 
@@ -62,11 +62,17 @@ const plugin: CatalogPlugin = {
 export default definePlugin(plugin);
 ```
 
-- `setup` 注册清单声明的 Provider 和方法。初始化阶段可读取 KV。`search`、`home`、`discover`、`getPlaylist` 可以使用授权网络和写入私有 KV。
+- `setup` 注册清单声明的 Provider 和方法。初始化阶段可读取 KV。`search`、`home`、`discover`、`getPlaylist` 和 `getLyrics` 可以使用授权网络和写入私有 KV。
 - 每个列表返回 `items` 和可选 `nextCursor`。分页结束时返回 `null`。歌曲的 `platform` 必须在清单声明，`trackId` 在同一平台内保持稳定。支持 LX 时，在 `sourceBindings.lx` 提供对应平台的 ID。
 - `net.request` 使用权限 key 和精确的 HTTPS origin。封面通过已授权的 `artworkUrl` 交给宿主按需读取和缓存，支持 PNG、JPEG、WebP，大小上限 1 MiB。若平台没有直接提供封面，可用 `artworkLookupUrl` 指向返回纯文本图片地址的接口。插件可以用 `artworkLookupOrigins` 将该地址中的指定主机名映射到已授权的 HTTPS origin，保留路径和查询参数。宿主检查查询、图片和各次重定向的访问权限。
 - 更改 KV 结构时提高 `storageSchemaVersion`。升级期间 `migrate` 使用暂存数据。抛错会保留旧包和旧数据，回退会恢复上一版本的 KV。
 - `pack` 默认只放入清单和入口。ZIP 文件顺序、日期以及签名输入固定。同一份输入和签名密钥能重现相同的 SHA-256。
+
+### 曲库歌词
+
+在 `providers[].methods` 声明可选的 `getLyrics`，并将 `minAppVersion` 设置为 `0.1.5` 或更高。桌面选中在线曲目时按需调用 `getLyrics({ platform, trackId, title, artists, durationMs, … })`。插件负责选择接口、下载和解析，返回由 `startMs`、`text`、可选的 `endMs` 和 `translation` 组成的数组。平台没有同步歌词时返回 `null`。旧插件仍可随曲目提供 `lyricText`。
+
+曲目列表可以返回 `lyricHints` 以保存该 Provider 专用的歌词引用。宿主最多保存 12 个字符串引用，每个引用最多 2048 个字符，并只传回原 Provider。宿主校验歌词并缓存本次运行中成功获取的结果。二进制响应可用 `net.request` 的 `responseEncoding: 'base64'` 获取，再用 `binary.fromBase64`、`binary.inflateZlib`、`binary.toUtf8` 处理，每项字节操作上限为 512 KiB。
 
 ### 曲库自定义主页
 

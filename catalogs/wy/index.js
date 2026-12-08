@@ -1,4 +1,5 @@
 // @nora-sdk-home
+// @nora-sdk-lyrics
 const { button, feed, section, group, choices, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
 
 const HEADERS = {
@@ -203,6 +204,11 @@ module.exports = definePlugin({
     }, 1);
 
     catalog.register('wy', {
+      async getLyrics({ trackId }) {
+        if (!/^\d+$/.test(trackId)) return null;
+        const result = await fetchJson(net, `https://music.163.com/api/song/lyric?id=${trackId}&lv=1&kv=1&tv=-1&rv=1`);
+        return catalogLyrics.lrc(result?.lrc?.lyric, result?.tlyric?.lyric);
+      },
       async search({ query, cursor, limit }) {
         const keyword = String(query || '').trim();
         if (!keyword) return { items: [], nextCursor: null };

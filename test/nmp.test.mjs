@@ -18,8 +18,8 @@ test('the six packed catalogs register a plugin home layout without contacting p
     const module = { exports: null };
     runInNewContext(entry, { module, definePlugin: (value) => value });
     const { providers, minAppVersion } = artifact.manifest;
-    assert.equal(minAppVersion, '0.1.4');
-    assert.deepEqual(providers[0].methods, ['search', 'home', 'getPlaylist']);
+    assert.equal(minAppVersion, '0.1.5');
+    assert.deepEqual(providers[0].methods, ['search', 'home', 'getPlaylist', 'getLyrics']);
     let registered;
     module.exports.setup({
       catalog: { register(key, provider) {
@@ -28,6 +28,7 @@ test('the six packed catalogs register a plugin home layout without contacting p
       } },
       net: { request() { assert.fail('The initial layout must not wait for a network request'); } },
     });
+    assert.equal(typeof registered.getLyrics, 'function');
     const home = await registered.home({ pageId: 'home', cursor: null, limit: 30 });
     assert(home.nodes.some((item) => item.children?.some((child) => child.type === 'feed')));
   }
