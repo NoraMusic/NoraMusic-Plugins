@@ -1,3 +1,6 @@
+// @nora-sdk-home
+const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
+
 const HEADERS = {
   Accept: 'application/json',
 };
@@ -12,8 +15,8 @@ const FALLBACK_RANKS = [
 function httpsUrl(url) {
   if (typeof url !== 'string' || !url.trim()) return undefined;
   let clean = url.trim();
-  if (clean.startsWith('/')) clean = `https://d.musicapp.migu.cn${clean}`;
-  else if (clean.startsWith('//')) clean = `https:${clean}`;
+  if (clean.startsWith('//')) clean = `https:${clean}`;
+  else if (clean.startsWith('/')) clean = `https://d.musicapp.migu.cn${clean}`;
   clean = clean.replace(/^http:\/\//i, 'https://');
   if (clean.includes('/data/oss/')) {
     clean = clean.replace(/_s\.(webp|jpg|png)$/i, '_m.$1');
@@ -140,32 +143,92 @@ async function fetchJson(net, url) {
 
 module.exports = definePlugin({
   setup({ catalog, net }) {
+    const plaza = 'https://app.c.nf.migu.cn/pc/v1.0/template/musiclistplaza';
+    const rankCache = new Map();
+    const rankCacheTtl = 2 * 60_000;
+
+    async function fetchPlaylistCategories() {
+      const { data } = await fetchJson(net, `${plaza}-taglist/release`);
+      if (!Array.isArray(data)) throw new Error('咪咕歌单分类格式已变化');
+      return data.flatMap((group, index) => (group.content || []).flatMap(({ texts }) => texts?.[1] && texts?.[0] ? [{
+        id: String(texts[1]), name: texts[0], group: group.header?.title, hot: index === 0,
+      }] : []));
+    }
+
+    async function fetchCategoryPlaylists(categoryId, page) {
+      const { data } = await fetchJson(net,
+        `${plaza}-listbytag/release?pageNumber=${page}&templateVersion=2&tagId=${encodeURIComponent(categoryId)}`);
+      const rows = [];
+      function collect(children) {
+        for (const row of children) {
+          if (Array.isArray(row?.contents)) collect(row.contents);
+          else if (String(row?.resType) === '2021') rows.push(row);
+        }
+      }
+      if (Array.isArray(data?.contents)) collect(data.contents);
+      else if (Array.isArray(data?.contentItemList)) {
+        for (const section of data.contentItemList) {
+          for (const card of section?.itemList || []) {
+            if (card?.logEvent?.contentId != null) {
+              rows.push({ resId: card.logEvent.contentId, txt: card.title, img: card.imageUrl });
+            }
+          }
+        }
+      } else throw new Error('咪咕分类歌单格式已变化');
+
+      const seen = new Set();
+      const items = rows.flatMap((row) => {
+        if (!row.resId || !row.txt) return [];
+        const id = String(row.resId);
+        if (seen.has(id)) return [];
+        seen.add(id);
+        return [{ playlistId: id, title: row.txt, curator: '咪咕音乐', artworkUrl: httpsUrl(row.img) }];
+      });
+      return {
+        items,
+        nextCursor: rows.length && typeof data.nextPageUrl === 'string' && data.nextPageUrl.trim() ? String(page + 1) : null,
+      };
+    }
+
     async function fetchRankDetail(columnId, fallbackTitle, fallbackCover) {
+      const id = String(columnId);
+      const cached = rankCache.get(id);
+      if (cached && cached.expiresAt > Date.now()) {
+        rankCache.delete(id);
+        rankCache.set(id, cached);
+        return cached;
+      }
       const data = await fetchJson(
         net,
-        `https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/querycontentbyId.do?columnId=${encodeURIComponent(columnId)}&needAll=1`
+        `https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/querycontentbyId.do?columnId=${encodeURIComponent(id)}&needAll=1`
       );
-      const info = data && data.columnInfo ? data.columnInfo : {};
-      const contents = Array.isArray(info.contents) ? info.contents : [];
+      const info = data.columnInfo;
+      if (!Array.isArray(info?.contents)) throw new Error('咪咕榜单曲目暂不可用');
+      const contents = info.contents;
       const tracks = contents.map(mapSong).filter(Boolean);
       const playlist = {
         playlistId: `chart-${columnId}`,
-        title: String(info.title || fallbackTitle || `咪咕榜单 #${columnId}`).trim(),
+        title: String(info.title || info.columnName || fallbackTitle || `咪咕榜单 #${columnId}`).trim(),
         subtitle: `${tracks.length} 首上榜`,
         description: typeof info.columnDes === 'string' ? info.columnDes.trim().slice(0, 500) : '',
         curator: '咪咕音乐榜',
         trackCount: tracks.length,
         artworkUrl: httpsUrl(info.picUrl || fallbackCover) || (tracks[0] && tracks[0].artworkUrl),
       };
-      return { playlist, tracks };
+      const result = { playlist, tracks, expiresAt: Date.now() + rankCacheTtl };
+      rankCache.delete(id);
+      rankCache.set(id, result);
+      while (rankCache.size > 12) rankCache.delete(rankCache.keys().next().value);
+      return result;
     }
 
-    async function fetchRecommendPlaylists(limit) {
+    const loadRecommendations = memo(async () => {
       const data = await fetchJson(
         net,
         'https://app.u.nf.migu.cn/pc/bmw/page-data/music-index-show/v2.0?templateVersion=1'
       );
-      const outer = data && data.data && Array.isArray(data.data.contents) ? data.data.contents : [];
+      const outer = data.data?.contents;
+      if (!Array.isArray(outer)) throw new Error('咪咕推荐歌单暂不可用');
       const playlists = [];
       const seen = new Set();
       for (const block of outer) {
@@ -186,8 +249,18 @@ module.exports = definePlugin({
           });
         }
       }
-      return playlists.slice(0, limit);
-    }
+      return playlists;
+    }, 1);
+    const loadCategories = memo(fetchPlaylistCategories, 1, 10 * 60_000);
+    const loadRankMenu = memo(async () => {
+      const { data } = await fetchJson(net, 'https://app.c.nf.migu.cn/pc/bmw/rank/rank-index/v1.0');
+      const ranks = new Map();
+      collectRankObjects(data, ranks);
+      if (!ranks.size) throw new Error('咪咕榜单列表暂不可用');
+      return [...ranks.values()];
+    }, 1);
+    const loadPlaylistMeta = memo((id) =>
+      fetchJson(net, `https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId=${encodeURIComponent(id)}`));
 
     catalog.register('mg', {
       async search({ query, cursor }) {
@@ -210,55 +283,54 @@ module.exports = definePlugin({
         };
       },
 
-      async discover({ section, limit }) {
-        const count = Math.min(Math.max(8, limit || 16), 24);
-        if (section === 'playlists') {
-          const playlists = await fetchRecommendPlaylists(count);
-          return { items: playlists, nextCursor: null };
-        }
-
-        if (section === 'ranks') {
-          let defs = FALLBACK_RANKS;
-          try {
-            const idxData = await fetchJson(
-              net,
-              'https://app.c.nf.migu.cn/pc/bmw/rank/rank-index/v1.0'
-            );
-            const collected = new Map();
-            collectRankObjects(idxData && idxData.data, collected);
-            if (collected.size > 0) defs = [...collected.values()].slice(0, 6);
-          } catch {
-            // fallback to FALLBACK_RANKS
+      async home({ pageId, selection, cursor, limit }) {
+        switch (pageId) {
+          case 'home': return { nodes: [
+            section('recommend', '咪咕精选歌单', [feed('featured', '精选歌单')], 'playlists'),
+            group('shortcuts', 'row', [button('charts', '咪咕音乐榜'), button('new', '尖叫新歌榜')]),
+            section('new-music', '尖叫新歌', [feed('new-preview', '新歌')], 'new'),
+          ] };
+          case 'featured':
+            return listPage((await loadRecommendations()).slice(0, 6), { columns: 6 });
+          case 'new':
+          case 'new-preview': {
+            const preview = pageId === 'new-preview';
+            const { tracks } = await fetchRankDetail('27553319', '咪咕尖叫新歌榜');
+            const result = slice(tracks, offset(cursor), preview ? 8 : size(limit));
+            return { title: preview ? undefined : '咪咕尖叫新歌榜', ...listPage(result.items, {
+              type: 'track', style: 'row', layout: 'stack', nextCursor: preview ? null : result.nextCursor,
+            }) };
           }
-          const ranks = await Promise.all(
-            defs.map(async (r) => {
-              try {
-                const { playlist, tracks } = await fetchRankDetail(r.id, r.title, r.cover);
-                return { ...playlist, previewTracks: tracks.slice(0, 5) };
-              } catch {
-                return null;
-              }
-            })
-          );
-          return { items: ranks.filter(Boolean), nextCursor: null };
+          case 'playlists': return { title: '咪咕歌单', nodes: [
+            feed('playlist-filters', '分类', selection),
+            feed('playlist-results', '歌单', selection),
+          ] };
+          case 'playlist-filters':
+            return { nodes: [choices('playlists', '咪咕歌单分类', selection, await loadCategories())] };
+          case 'playlist-results': {
+            const result = selection
+              ? await fetchCategoryPlaylists(selection, offset(cursor, 1))
+              : slice(await loadRecommendations(), offset(cursor), size(limit));
+            return listPage(result.items, { nextCursor: result.nextCursor, empty: '当前分类暂无歌单' });
+          }
+          case 'charts': {
+            const ranks = await loadRankMenu().catch(() => FALLBACK_RANKS);
+            const result = slice(ranks, offset(cursor), size(limit, 18));
+            return { title: '咪咕音乐榜', ...listPage(result.items.map(({ id, title, cover }) => ({
+              playlistId: `chart-${id}`, title, curator: '咪咕音乐榜', artworkUrl: httpsUrl(cover),
+            })), { columns: 3, nextCursor: result.nextCursor }) };
+          }
+          default: throw new Error('咪咕页面不存在');
         }
-
-        const [playlists, newRank] = await Promise.all([
-          fetchRecommendPlaylists(12).catch(() => []),
-          fetchRankDetail('27553319', '咪咕尖叫新歌榜').catch(() => ({ tracks: [] })),
-        ]);
-        return {
-          items: [...playlists, ...(newRank.tracks || []).slice(0, 12)],
-          nextCursor: null,
-        };
       },
 
       async getPlaylist({ playlistId, cursor, limit }) {
         const pidStr = String(playlistId);
         if (pidStr.startsWith('chart-')) {
           const cid = pidStr.slice(6);
-          const meta = FALLBACK_RANKS.find((r) => r.id === cid);
-          const { playlist, tracks } = await fetchRankDetail(cid, meta ? meta.title : undefined);
+          const menu = await loadRankMenu().catch(() => FALLBACK_RANKS);
+          const meta = [...menu, ...FALLBACK_RANKS].find((r) => r.id === cid);
+          const { playlist, tracks } = await fetchRankDetail(cid, meta?.title, meta?.cover);
           const offset = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
           const size = Math.min(Math.max(1, limit || 50), 100);
           const slice = tracks.slice(offset, offset + size);
@@ -272,10 +344,7 @@ module.exports = definePlugin({
         const page = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 1;
         const pageSize = Math.min(Math.max(1, limit || 50), 50);
         const [detailRes, songsRes] = await Promise.all([
-          fetchJson(
-            net,
-            `https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId=${encodeURIComponent(pidStr)}`
-          ).catch(() => ({ data: {} })),
+          loadPlaylistMeta(pidStr).catch(() => ({ data: {} })),
           fetchJson(
             net,
             `https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?playlistId=${encodeURIComponent(pidStr)}&pageNo=${page}&pageSize=${pageSize}`
@@ -283,7 +352,8 @@ module.exports = definePlugin({
         ]);
         const meta = (detailRes && detailRes.data) || {};
         const songBox = (songsRes && songsRes.data) || {};
-        const list = Array.isArray(songBox.songList) ? songBox.songList : [];
+        const list = songBox.songList;
+        if (!Array.isArray(list)) throw new Error('咪咕歌单曲目暂不可用');
         const items = list.map(mapSong).filter(Boolean);
         const total = Number(songBox.totalCount || items.length);
         const playlist = {
@@ -299,7 +369,7 @@ module.exports = definePlugin({
         return {
           playlist,
           items,
-          nextCursor: page * pageSize < total ? String(page + 1) : null,
+          nextCursor: list.length > 0 && page * pageSize < total ? String(page + 1) : null,
         };
       },
     });

@@ -4,9 +4,34 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { catalogFolders, catalogIds } from '../tools/catalogs.mjs';
 import { examples, sourcePlugins } from '../tools/examples.mjs';
 import { mergeRegistry, pack, publisherRecord, readSource, registryEntry } from '../tools/nmp.mjs';
 import { verifyRelease } from '../tools/verify-release.mjs';
+
+test('the six packed catalogs register a plugin home layout without contacting providers', async () => {
+  const sources = await Promise.all(catalogFolders.map((folder) => readSource(folder)));
+  for (const [index, source] of sources.entries()) {
+    const artifact = pack(source);
+    const entry = zipStoredFiles(artifact.bytes).get(artifact.manifest.entry).toString();
+    const module = { exports: null };
+    runInNewContext(entry, { module, definePlugin: (value) => value });
+    const { providers, minAppVersion } = artifact.manifest;
+    assert.equal(minAppVersion, '0.1.4');
+    assert.deepEqual(providers[0].methods, ['search', 'home', 'getPlaylist']);
+    let registered;
+    module.exports.setup({
+      catalog: { register(key, provider) {
+        assert.equal(key, catalogIds[index]);
+        registered = provider;
+      } },
+      net: { request() { assert.fail('The initial layout must not wait for a network request'); } },
+    });
+    const home = await registered.home({ pageId: 'home', cursor: null, limit: 30 });
+    assert(home.nodes.some((item) => item.children?.some((child) => child.type === 'feed')));
+  }
+});
 
 test('the same source and key reproduce a ZIP verifiable using the .nmp signing contract', async () => {
   const source = await readSource(join(examples, 'catalog-studio'));
@@ -39,7 +64,7 @@ test('a release keeps prior versions and rejects changed bytes under an existing
   assert.throws(() => mergeRegistry(current, [changed]), /immutable/);
 });
 
-test('both music source packages sign as source entries and must declare playback network permission', async () => {
+test('the LX importer and a playback resolver sign as source entries with distinct capabilities', async () => {
   const packages = await Promise.all(sourcePlugins.map(readSource));
   const { privateKey } = generateKeyPairSync('ed25519');
   const entries = packages.map((source) => registryEntry(pack(source, privateKey), 'https://example.org/v1/'));
@@ -48,10 +73,17 @@ test('both music source packages sign as source entries and must declare playbac
     ['com.noramusic.source.ceru', 'source'],
     ['com.noramusic.source.luoxue', 'source'],
   ]);
-  for (const source of packages) {
-    const permissions = source.manifest.permissions.map((permission) => ({ ...permission, required: false }));
-    assert.throws(() => pack({ ...source, manifest: { ...source.manifest, permissions } }, privateKey), /required HTTPS permission/);
-  }
+  const [importer, resolver] = packages;
+  assert.deepEqual(importer.manifest.source, { protocol: 'lx', mode: 'import' });
+  assert.equal(importer.manifest.permissions, undefined);
+  assert.throws(() => pack({ ...importer, manifest: {
+    ...importer.manifest, permissions: resolver.manifest.permissions,
+  } }, privateKey), /cannot declare playback capabilities or permissions/);
+  assert.throws(() => pack({ ...importer, manifest: {
+    ...importer.manifest, source: { ...importer.manifest.source, platforms: { tx: ['128k'] } },
+  } }, privateKey), /cannot declare playback capabilities or permissions/);
+  const permissions = resolver.manifest.permissions.map((permission) => ({ ...permission, required: false }));
+  assert.throws(() => pack({ ...resolver, manifest: { ...resolver.manifest, permissions } }, privateKey), /required HTTPS permission/);
 });
 
 test('release verification requires every new asset, its desktop signature, and unchanged history', async (t) => {
@@ -140,6 +172,52 @@ test('public download checks use the official release redirect and reject unavai
   requests.length = 0;
   await assert.rejects(verifyDownload(() => new Response(signed.bytes), 'https://unrelated.example/file'), /Unexpected GitHub Release redirect/);
   assert.deepEqual(requests, [entry.url]);
+});
+
+test('public download checks accept packages at a fixed commit in the official repository', async (t) => {
+  const root = await releaseTestDirectory(t);
+  const stage = join(root, 'stage');
+  const index = join(stage, 'registry.json');
+  const previous = join(root, 'registry.json');
+  const publisherRecords = join(root, 'publishers.json');
+  const source = await readSource(join(examples, 'catalog-studio'));
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const signed = pack(source, privateKey);
+  const rawBase = 'https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/';
+  const commit = 'a'.repeat(40);
+  const entry = registryEntry(signed, `${rawBase}${commit}/packages/`);
+  await mkdir(stage);
+  await Promise.all([
+    writeFile(previous, JSON.stringify({ schemaVersion: 1, entries: [] })),
+    writeFile(publisherRecords, JSON.stringify([publisherRecord(source.manifest.publisherId, 'Local test', privateKey)])),
+    writeFile(join(stage, signed.fileName), signed.bytes),
+  ]);
+
+  const requests = [];
+  const verifyRaw = async (candidate, respond) => {
+    await writeFile(index, JSON.stringify({ schemaVersion: 1, entries: [candidate] }));
+    return verifyRelease({
+      index, previous, publisherRecords, checkDownloads: true,
+      fetchPackage: async (url, options) => {
+        assert.equal(options.redirect, 'manual');
+        requests.push(url.href);
+        return respond();
+      },
+    });
+  };
+  assert.deepEqual(await verifyRaw(entry, () => new Response(signed.bytes)), [
+    { file: signed.fileName, sha256: entry.sha256, keyId: entry.keyId },
+  ]);
+  assert.deepEqual(requests.splice(0), [entry.url]);
+  await assert.rejects(verifyRaw(entry, () => new Response(Buffer.alloc(signed.sizeBytes))), /size or SHA-256 does not match/);
+  assert.deepEqual(requests.splice(0), [entry.url]);
+  await assert.rejects(verifyRaw(entry, () => Response.redirect(entry.url, 302)), /Unexpected GitHub Raw redirect/);
+  assert.deepEqual(requests.splice(0), [entry.url]);
+
+  for (const url of [entry.url.replace(commit, 'main'), entry.url.replace('/NoraMusic-Plugins/', '/other-repository/')]) {
+    await assert.rejects(verifyRaw({ ...entry, url }, () => new Response(signed.bytes)), /commit-pinned GitHub Raw package URL/);
+  }
+  assert.deepEqual(requests, []);
 });
 
 async function releaseTestDirectory(t) {

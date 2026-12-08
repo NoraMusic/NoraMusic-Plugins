@@ -33,7 +33,8 @@ Thumbs.db
 .cache/
 .tmp/
 
-# Packaged plugins and generated sample output
+# Generated plugin output stays untracked. Official packages go in packages/.
 *.nmp
+!/packages/*.nmp
 coverage/
 .npm-cache/

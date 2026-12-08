@@ -26,6 +26,11 @@ export interface Track {
   album?: string;
   durationMs?: number;
   artworkUrl?: string;
+  /** Optional HTTPS endpoint returning a plain-text cover URL. Both origins must be granted. */
+  artworkLookupUrl?: string;
+  /** Rewrite an exact response hostname to an authorized HTTPS origin, retaining the path and query. */
+  artworkLookupOrigins?: Record<string, string>;
+  genres?: string[];
   lyricText?: string;
   qualities?: Quality[];
   sourceBindings?: { lx: Partial<Record<LxBindingField, string | number>> };
@@ -42,7 +47,67 @@ export interface Playlist {
   curator?: string;
   trackCount?: number;
   artworkUrl?: string;
-  previewTracks?: Track[];
+  artworkLookupUrl?: string;
+  artworkLookupOrigins?: Record<string, string>;
+  previewTracks?: Array<Track | { title: string; artistText?: string }>;
+  rankGroup?: string;
+}
+
+export interface PlaylistCategory {
+  id: string;
+  name: string;
+  group?: string;
+  hot?: boolean;
+}
+
+export interface DiscoverPage extends Page<Playlist | Track> {
+  /** Provider IDs that the host can pass back when browsing a particular category. */
+  playlistCategories?: PlaylistCategory[];
+  /** Preserve results when only category metadata failed to load. */
+  playlistCategoriesUnavailable?: boolean;
+}
+
+export interface HomeInput extends PageInput {
+  /** The initial page is "home". Links can open any page ID in this provider. */
+  pageId: string;
+  /** An optional value sent back from a link or choice. */
+  selection?: string;
+}
+
+export type HomeAction =
+  | { type: 'openPage'; pageId: string; selection?: string }
+  | { type: 'openPlaylist'; playlistId: string }
+  | { type: 'playPlaylist'; playlistId: string; shuffle?: boolean }
+  | { type: 'playTrack'; track: Track };
+
+export interface HomeFilter {
+  label: string;
+  /** The first option is selected by default. show lists the IDs of immediate children. */
+  options: Array<{ id: string; label: string; show: string[] }>;
+}
+
+type HomeSize = 'small' | 'medium' | 'large';
+
+export type HomeNode =
+  | { type: 'group'; id: string; layout: 'stack' | 'row' | 'grid'; columns?: number; children: HomeNode[]; filter?: HomeFilter }
+  | { type: 'section'; id: string; title?: string; subtitle?: string; link?: { label: string; action: HomeAction }; children: HomeNode[] }
+  | { type: 'text'; id: string; text: string; tone?: 'default' | 'muted' | 'accent'; size?: HomeSize }
+  | { type: 'spacer'; id: string; size?: HomeSize }
+  | { type: 'image'; id: string; artworkUrl?: string; artworkLookupUrl?: string; artworkLookupOrigins?: Record<string, string>; alt?: string; ratio?: 'square' | 'wide' | 'portrait'; action?: HomeAction }
+  | { type: 'track'; id: string; track: Track; style?: 'row' | 'card' }
+  | { type: 'playlist'; id: string; playlist: Playlist; style?: 'cover' | 'feature' | 'preview' }
+  /** Lazily call home() for this inline region when visible. Feed responses should not contain other feeds. */
+  | { type: 'feed'; id: string; pageId: string; selection?: string; label?: string }
+  | { type: 'choices'; id: string; label: string; selected: string; shortcuts?: number; options: Array<{
+    id: string; label: string; group?: string; action: Extract<HomeAction, { type: 'openPage' }>;
+  }> }
+  | { type: 'button'; id: string; label: string; action: HomeAction };
+
+export interface HomePage {
+  title?: string;
+  /** Nodes are rendered in order. IDs must be stable and unique among siblings. */
+  nodes: HomeNode[];
+  nextCursor?: string | null;
 }
 
 export interface CallContext {
@@ -56,12 +121,21 @@ type MaybePromise<T> = T | Promise<T>;
 
 export interface CatalogProvider {
   search?(input: PageInput & { query: string }, call: CallContext): MaybePromise<Page<Track>>;
-  discover?(input: PageInput & { section: DiscoverSection }, call: CallContext): MaybePromise<Page<Playlist | Track>>;
+  home?(input: HomeInput, call: CallContext): MaybePromise<HomePage>;
+  /** Legacy discovery API. New packages can define their own pages with home(). */
+  discover?(input: PageInput & {
+    section: DiscoverSection;
+    /** Set only for playlist discovery. Omitted means the platform's unfiltered feed. */
+    categoryId?: string;
+    /** Set when the host needs a fresh category list. */
+    includeCategories?: boolean;
+  }, call: CallContext): MaybePromise<DiscoverPage>;
   getPlaylist?(input: PageInput & { playlistId: string }, call: CallContext): MaybePromise<Page<Track> & { playlist: Playlist }>;
 }
 
 export interface PluginContext {
   catalog: { register(key: string, provider: CatalogProvider): void };
+  crypto: { md5(value: string): string };
   kv: PluginKV;
   net: {
     request(permissionKey: string, input: {
@@ -86,13 +160,14 @@ export interface SourceMedia {
   quality?: Quality;
 }
 
-export type SourceDeclaration = {
+export type SourceDeclaration = { protocol: 'lx'; mode: 'import' } | ({
+  mode?: never;
   platforms: Record<string, Quality[]>;
   mediaPermission: string;
 } & (
   | { protocol: 'lx'; requestPermission?: string }
   | { protocol: 'ceru-v3'; providerId: string }
-);
+));
 
 export interface CeruTrackRef {
   pluginId: string;

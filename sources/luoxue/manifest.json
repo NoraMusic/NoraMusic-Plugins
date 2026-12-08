@@ -4,24 +4,14 @@
   "id": "com.noramusic.source.luoxue",
   "publisherId": "com.noramusic.examples",
   "name": "洛雪音源",
-  "description": "使用洛雪 LX musicUrl 协议播放 NoraMusic 示例曲目。启用后可另外导入自有 LX 脚本。",
-  "version": "1.0.0",
-  "minAppVersion": "0.1.0",
+  "description": "导入并管理洛雪自定义音源。支持本地 .js 文件和 HTTPS 链接。插件不附带任何音源。",
+  "version": "1.1.0",
+  "minAppVersion": "0.1.1",
   "kind": "source",
   "entry": "index.js",
   "storageSchemaVersion": 0,
   "source": {
     "protocol": "lx",
-    "platforms": { "kw": ["128k"], "tx": ["128k"] },
-    "mediaPermission": "media.read"
-  },
-  "permissions": [
-    {
-      "key": "media.read",
-      "name": "net.https",
-      "required": true,
-      "origins": ["https://raw.githubusercontent.com"],
-      "reason": "获取 NoraMusic 示例曲目的音频。"
-    }
-  ]
+    "mode": "import"
+  }
 }

@@ -88,6 +88,15 @@ const neverReady = {
   source: `${studio.source}\nmodule.exports.setup = () => new Promise(() => {});\n`,
 };
 const lxExample = await readFile(join(examples, 'lx/nora-sample.js'), 'utf8');
+const [importer, ceru] = sourcePackages;
+const legacyLx = {
+  manifest: {
+    ...importer.manifest, version: '1.0.0', minAppVersion: '0.1.0',
+    source: { protocol: 'lx', platforms: { kw: ['128k'], tx: ['128k'] }, mediaPermission: 'media.read' },
+    permissions: ceru.manifest.permissions,
+  },
+  source: lxExample,
+};
 await mkdir(destination, { recursive: true });
 await Promise.all([
   stage('seed', [signedStudio, signedSessions]),
@@ -96,14 +105,17 @@ await Promise.all([
   stage('broken', [pack(broken, privateKey), signedSessions]),
   stage('timeout', [pack(neverReady, privateKey), signedSessions]),
   stage('upgrade', [pack(upgradeWithPermission, privateKey), signedSessions]),
-  stageOfficialReleases([studioExample, sessionsExample, ...sourcePackages]),
-  ...sourcePackages.map(async (source) => {
-    const { fileName, bytes } = pack(source.manifest.source.protocol === 'ceru-v3' ? withSampleLookup(source) : source, privateKey);
+  stageOfficialReleases([studioExample, sessionsExample, legacyLx, ceru]),
+  ...[legacyLx, ...sourcePackages].map(async (source) => {
+    const { manifest } = source;
+    const fixture = manifest.source.protocol === 'ceru-v3' ? withSampleLookup(source) : source;
+    const { fileName, bytes } = pack(fixture, manifest.source.mode === 'import' ? undefined : privateKey);
     await writeFile(join(destination, fileName), bytes);
   }),
   ...(typescript ? [stageTypeScriptExample(privateKey)] : []),
   writeFile(join(destination, 'trusted-publishers.json'), json([record, otherPublisher])),
   copyExample('lx/nora-sample.js', 'nora-sample.js'),
+  writeFile(join(destination, 'test-lx-source.js'), lxExample.replace('@name Nora LX 示例音源', '@name 测试导入的洛雪音源')),
   writeFile(join(destination, 'nora-sample-alternate.js'), lxExample
     .replace('@version 1.0.0', '@version 1.1.0')
     .replace('tone.wav', 'tone-alternate.wav')),
@@ -116,7 +128,10 @@ await Promise.all([
   writeFile(join(destination, 'nora-sample-lookup.js'), lxExample
     .replace('@version 1.0.0', '@version 1.3.0')
     .replace("  return { url: tone, headers: { accept: 'audio/wav' } };", `  return new Promise((resolve, reject) => {
-    lx.request(tone.replace('tone.wav', 'lookup.json'), { method: 'GET' }, (error, response, body) => {
+    lx.request(tone.replace('tone.wav', 'lx-lookup.json'), {
+      method: 'GET',
+      headers: { 'X-API-Key': 'fixture-key', 'X-Request-ID': 'fixture-request' },
+    }, (error, response, body) => {
       if (error) return reject(error);
       if (response.statusCode !== 200 || typeof body?.url !== 'string') {
         return reject(Error('Sample media lookup did not return a URL'));
@@ -190,13 +205,16 @@ async function stageOfficialReleases(sources) {
     rejected.map((artifact) => registryEntry(artifact, `${releases}official-preview-rejected/`)));
   const updated = mergeRegistry(incompatible,
     next.map((artifact) => registryEntry(artifact, `${releases}official-preview-update/`)));
+  const importRelease = pack(importer, officialKey);
+  const importerIndex = mergeRegistry(updated, [registryEntry(importRelease, `${releases}official-preview-importer/`)]);
   const publisher = publisherRecord(studio.manifest.publisherId, 'NoraMusic official store preview', officialKey);
   const emptyIndex = join(destination, 'official-preview-baseline.json');
   const publisherRecords = join(destination, 'official-publishers.json');
-  const [firstIndex, rejectedIndex, nextIndex] = await Promise.all([
+  const [firstIndex, rejectedIndex, nextIndex, lxIndex] = await Promise.all([
     writeStage('official-preview', first, initial),
     writeStage('official-preview-rejected', rejected, incompatible),
     writeStage('official-preview-update', next, updated),
+    writeStage('official-preview-importer', [importRelease], importerIndex),
     writeFile(emptyIndex, json(empty)),
     writeFile(publisherRecords, json([publisher])),
   ]);
@@ -204,6 +222,7 @@ async function stageOfficialReleases(sources) {
     verifyRelease({ index: firstIndex, previous: emptyIndex, publisherRecords }),
     verifyRelease({ index: rejectedIndex, previous: firstIndex, publisherRecords }),
     verifyRelease({ index: nextIndex, previous: rejectedIndex, publisherRecords }),
+    verifyRelease({ index: lxIndex, previous: nextIndex, publisherRecords }),
   ]);
 }
 

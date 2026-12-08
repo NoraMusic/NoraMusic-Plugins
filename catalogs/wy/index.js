@@ -1,13 +1,17 @@
+// @nora-sdk-home
+const { button, feed, section, group, choices, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
+
 const HEADERS = {
   Accept: 'application/json',
 };
 
 function httpsUrl(url) {
   if (typeof url !== 'string' || !url.trim()) return undefined;
-  let clean = url.trim().replace(/^http:\/\//i, 'https://');
+  const clean = url.trim().replace(/^\/\//, 'https://').replace(/^http:\/\//i, 'https://');
   if (!clean.startsWith('https://')) return undefined;
-  // Normalize NetEase cover query to 600y600 for crisp desktop display
-  clean = clean.replace(/[?&]param=\d+y\d+/i, '');
+  if (/^https:\/\/p\d+\.music\.126\.net\/[^?#]+(?:[?&]param=\d+y\d+)?$/.test(clean)) {
+    return `${clean.split('?')[0]}?param=400y400`;
+  }
   return clean;
 }
 
@@ -118,22 +122,85 @@ async function fetchSongDetails(net, ids) {
 
 module.exports = definePlugin({
   setup({ catalog, net }) {
-    async function fetchPlaylistFull(playlistId) {
+    const playlistCache = new Map();
+    const playlistCacheTtl = 3 * 60_000;
+
+    function rememberPlaylist(playlistId, value) {
+      const id = String(playlistId);
+      const existing = playlistCache.get(id);
+      const previous = existing?.expiresAt > Date.now() ? existing : undefined;
+      const tracks = new Map(previous?.tracks || []);
+      for (const track of value.tracks || []) tracks.set(track.trackId, track);
+      const cached = {
+        playlist: value.playlist || previous?.playlist,
+        trackIds: value.trackIds || previous?.trackIds || [],
+        tracks,
+        expiresAt: Date.now() + playlistCacheTtl,
+      };
+      playlistCache.delete(id);
+      playlistCache.set(id, cached);
+      while (playlistCache.size > 20) playlistCache.delete(playlistCache.keys().next().value);
+      return cached;
+    }
+
+    async function fetchPlaylistCategories() {
+      const data = await fetchJson(net, 'https://music.163.com/api/playlist/catalogue');
+      if (!Array.isArray(data.sub)) throw new Error('网易云歌单分类格式已变化');
+      return data.sub.filter((row) => row?.name).map((row) => ({
+        id: row.name, name: row.name, group: data.categories?.[row.category], hot: row.hot === true,
+      }));
+    }
+
+    async function fetchPlaylists(limit, category = '全部', offset = 0) {
+      const data = await fetchJson(net,
+        `https://music.163.com/api/playlist/list?cat=${encodeURIComponent(category)}&order=hot&offset=${offset}&limit=${limit}`);
+      if (!Array.isArray(data.playlists)) throw new Error('网易云歌单列表格式已变化');
+      const next = offset + data.playlists.length;
+      return {
+        items: data.playlists.map(mapPlaylist).filter(Boolean),
+        nextCursor: data.playlists.length && (typeof data.more === 'boolean' ? data.more : next < Number(data.total))
+          ? String(next) : null,
+      };
+    }
+
+    async function fetchPlaylistDetail(playlistId, trackLimit = 50) {
+      const id = String(playlistId);
+      const cached = playlistCache.get(id);
+      if (cached && cached.expiresAt > Date.now()) {
+        playlistCache.delete(id);
+        playlistCache.set(id, cached);
+        return {
+          playlist: cached.playlist,
+          tracks: [...cached.tracks.values()].slice(0, trackLimit),
+          trackIds: cached.trackIds,
+        };
+      }
       const data = await fetchJson(
         net,
-        `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(playlistId)}&n=100000&s=0`
+        `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=${trackLimit}&s=0`
       );
       const pl = data && data.playlist ? data.playlist : null;
       if (!pl) throw new Error('未找到对应的网易云歌单');
-      let tracks = (Array.isArray(pl.tracks) ? pl.tracks : []).map(mapTrack).filter(Boolean);
+      const tracks = (Array.isArray(pl.tracks) ? pl.tracks.slice(0, trackLimit) : []).map(mapTrack).filter(Boolean);
       const trackIds = (Array.isArray(pl.trackIds) ? pl.trackIds : [])
         .map((x) => (x && x.id != null ? String(x.id) : ''))
         .filter(Boolean);
-      if (tracks.length === 0 && trackIds.length > 0) {
-        tracks = await fetchSongDetails(net, trackIds.slice(0, 50));
-      }
-      return { playlist: mapPlaylist(pl), tracks, trackIds };
+      const playlist = mapPlaylist(pl);
+      if (playlist && trackIds.length > playlist.trackCount) playlist.trackCount = trackIds.length;
+      const cachedPlaylist = rememberPlaylist(id, { playlist, tracks, trackIds });
+      return {
+        playlist: cachedPlaylist.playlist,
+        tracks: [...cachedPlaylist.tracks.values()].slice(0, trackLimit),
+        trackIds: cachedPlaylist.trackIds,
+      };
     }
+
+    const loadCategories = memo(fetchPlaylistCategories, 1, 10 * 60_000);
+    const loadCharts = memo(async () => {
+      const data = await fetchJson(net, 'https://music.163.com/api/toplist');
+      if (!Array.isArray(data.list)) throw new Error('网易云榜单列表暂不可用');
+      return data.list.map(mapPlaylist).filter(Boolean);
+    }, 1);
 
     catalog.register('wy', {
       async search({ query, cursor, limit }) {
@@ -174,74 +241,60 @@ module.exports = definePlugin({
         };
       },
 
-      async discover({ section, limit }) {
-        const count = Math.min(Math.max(8, limit || 16), 24);
-        if (section === 'playlists') {
-          const data = await fetchJson(
-            net,
-            `https://music.163.com/api/playlist/list?cat=%E5%85%A8%E9%83%A8&order=hot&offset=0&limit=${count}`
-          );
-          const playlists = (Array.isArray(data && data.playlists) ? data.playlists : [])
-            .map(mapPlaylist)
-            .filter(Boolean);
-          return { items: playlists, nextCursor: null };
+      async home({ pageId, selection, cursor, limit }) {
+        switch (pageId) {
+          case 'home': return { nodes: [
+            group('shortcuts', 'row', [button('playlists', '网易云歌单'), button('charts', '官方榜单')]),
+            section('recommend', '热门歌单', [feed('featured', '热门歌单')], 'playlists'),
+            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'new'),
+          ] };
+          case 'featured': return listPage((await fetchPlaylists(6)).items, { columns: 6 });
+          case 'new-preview': {
+            const { tracks } = await fetchPlaylistDetail('3779629', 8);
+            return listPage(tracks, { type: 'track', layout: 'row', style: 'card' });
+          }
+          case 'new': {
+            const result = await getPlaylist({ playlistId: '3779629', cursor, limit: pageSize(limit) });
+            return { title: '网易云新歌榜', ...listPage(result.items, { type: 'track', layout: 'stack', nextCursor: result.nextCursor }) };
+          }
+          case 'playlists': return { title: '网易云歌单', nodes: [
+            feed('playlist-filters', '分类', selection),
+            feed('playlist-results', '歌单', selection),
+          ] };
+          case 'playlist-filters':
+            return { nodes: [choices('playlists', '网易云歌单分类', selection, await loadCategories())] };
+          case 'playlist-results': {
+            const result = await fetchPlaylists(pageSize(limit), selection, readOffset(cursor));
+            return listPage(result.items, { nextCursor: result.nextCursor, empty: '当前分类暂无歌单' });
+          }
+          case 'charts': {
+            const result = slice(await loadCharts(), readOffset(cursor), pageSize(limit, 18));
+            return { title: '网易云官方榜单', ...listPage(result.items, { nextCursor: result.nextCursor }) };
+          }
+          default: throw new Error('网易云页面不存在');
         }
-
-        if (section === 'ranks') {
-          const topData = await fetchJson(net, 'https://music.163.com/api/toplist');
-          const topList = (Array.isArray(topData && topData.list) ? topData.list : []).slice(0, 6);
-          const ranks = await Promise.all(
-            topList.map(async (item) => {
-              const base = mapPlaylist(item);
-              if (!base) return null;
-              try {
-                const { tracks } = await fetchPlaylistFull(base.playlistId);
-                return { ...base, previewTracks: tracks.slice(0, 5) };
-              } catch {
-                return { ...base, previewTracks: [] };
-              }
-            })
-          );
-          return { items: ranks.filter(Boolean), nextCursor: null };
-        }
-
-        // recommend: hot playlists + new songs from 新歌榜 (3779629)
-        const [plData, newChart] = await Promise.all([
-          fetchJson(
-            net,
-            'https://music.163.com/api/playlist/list?cat=%E5%85%A8%E9%83%A8&order=hot&offset=0&limit=12'
-          ).catch(() => ({ playlists: [] })),
-          fetchPlaylistFull('3779629').catch(() => ({ tracks: [] })),
-        ]);
-        const playlists = (Array.isArray(plData && plData.playlists) ? plData.playlists : [])
-          .map(mapPlaylist)
-          .filter(Boolean);
-        return {
-          items: [...playlists, ...(newChart.tracks || []).slice(0, 12)],
-          nextCursor: null,
-        };
       },
 
-      async getPlaylist({ playlistId, cursor, limit }) {
-        const { playlist, tracks, trackIds } = await fetchPlaylistFull(playlistId);
-        const offset = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
-        const size = Math.min(Math.max(1, limit || 50), 50);
-        if (trackIds.length > tracks.length) {
-          const pageIds = trackIds.slice(offset, offset + size);
-          const pageTracks = await fetchSongDetails(net, pageIds);
-          return {
-            playlist,
-            items: pageTracks,
-            nextCursor: offset + pageIds.length < trackIds.length ? String(offset + pageIds.length) : null,
-          };
-        }
-        const slice = tracks.slice(offset, offset + size);
+      getPlaylist,
+    });
+
+    async function getPlaylist({ playlistId, cursor, limit }) {
+      const offset = readOffset(cursor);
+      const size = pageSize(limit, 50);
+      const { playlist, tracks, trackIds } = await fetchPlaylistDetail(playlistId, offset === 0 ? size : 1);
+      if (trackIds.length > 0) {
+        const pageIds = trackIds.slice(offset, offset + size);
+        const cached = playlistCache.get(String(playlistId));
+        const missingIds = pageIds.filter((id) => !cached?.tracks.has(id));
+        const fetched = missingIds.length ? await fetchSongDetails(net, missingIds) : [];
+        const updated = fetched.length ? rememberPlaylist(playlistId, { tracks: fetched }) : cached;
         return {
           playlist,
-          items: slice,
-          nextCursor: offset + slice.length < tracks.length ? String(offset + slice.length) : null,
+          items: pageIds.flatMap((id) => updated.tracks.has(id) ? [updated.tracks.get(id)] : []),
+          nextCursor: pageIds.length && offset + pageIds.length < trackIds.length ? String(offset + pageIds.length) : null,
         };
-      },
-    });
+      }
+      return { playlist, ...slice(tracks, offset, size) };
+    }
   },
 });

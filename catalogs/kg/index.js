@@ -1,3 +1,6 @@
+// @nora-sdk-home
+const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
+
 const HEADERS = {
   Accept: 'application/json',
   'User-Agent':
@@ -6,17 +9,25 @@ const HEADERS = {
 };
 
 const FALLBACK_RANKS = [
-  { id: '6666', title: '酷狗飙升榜' },
+  { id: '6666', title: '飙升榜' },
   { id: '8888', title: '酷狗 TOP500' },
-  { id: '59703', title: '蜂鸟流行音乐榜' },
-  { id: '31308', title: '华语新歌榜' },
+  { id: '31308', title: '内地榜' },
+  { id: '74534', title: '新歌榜' },
 ];
+const NEW_RANK_ID = '74534';
+const KUGOU_API = 'https://mobiles.kugou.com';
+const GATEWAY = 'https://gateway.kugou.com';
+const APP_ID = 1005;
+const CLIENT_VERSION = 20489;
+// The public mobile catalog uses this anonymous request format, without account credentials.
+const REQUEST_SALT = 'OIlwieks28dk2k092lksi2UIkp';
 
 function httpsUrl(url) {
   if (typeof url !== 'string' || !url.trim()) return undefined;
   const clean = url
     .trim()
     .replace(/\{size\}/gi, '400')
+    .replace(/^\/\//, 'https://')
     .replace(/^http:\/\//i, 'https://');
   return clean.startsWith('https://') ? clean : undefined;
 }
@@ -54,8 +65,8 @@ function mapSong(row) {
   }
   const durationSec = Number(row.Duration || row.duration || 0);
   const qualities = ['128k'];
-  if (row.HQFileHash || row['320hash']) qualities.push('320k');
-  if (row.SQFileHash || row.sqhash) qualities.push('flac');
+  if (row.HQFileHash || row['320hash'] || row.hash_320) qualities.push('320k');
+  if (row.SQFileHash || row.sqhash || row.hash_flac) qualities.push('flac');
   if (row.ResFileHash) qualities.push('flac24bit');
   if (qualities.length === 1) qualities.push('320k', 'flac');
 
@@ -66,9 +77,7 @@ function mapSong(row) {
     artists: artists.length ? artists : ['未知艺人'],
     album: String(row.AlbumName || row.remark || '').trim() || undefined,
     durationMs: durationSec > 0 ? durationSec * 1000 : undefined,
-    artworkUrl: httpsUrl(
-      row.Image || row.imgurl || row.image || row.pic || (row.trans_param && row.trans_param.union_cover)
-    ),
+    artworkUrl: [row.Image, row.imgurl, row.image, row.pic, row.album_sizable_cover, row.trans_param?.union_cover].map(httpsUrl).find(Boolean),
     qualities,
     sourceBindings: {
       lx: {
@@ -82,10 +91,11 @@ function mapSong(row) {
 }
 
 function mapSpecial(sp) {
-  if (!sp || !sp.specialid) return null;
-  const playCount = Number(sp.playcount || 0);
+  const id = String(sp?.specialid || '');
+  if (!/^[1-9]\d*$/.test(id)) return null;
+  const playCount = Number(sp.playcount || sp.play_count || 0);
   return {
-    playlistId: String(sp.specialid),
+    playlistId: id,
     title: String(sp.specialname || '酷狗精选歌单').trim(),
     subtitle:
       playCount >= 10000
@@ -96,47 +106,126 @@ function mapSpecial(sp) {
     description: typeof sp.intro === 'string' ? sp.intro.trim().slice(0, 500) : '',
     curator: String(sp.nickname || sp.username || '酷狗音乐'),
     trackCount: Number(sp.songcount || 0),
-    artworkUrl: httpsUrl(sp.imgurl || sp.img),
+    artworkUrl: [sp.imgurl, sp.img, sp.flexible_cover].map(httpsUrl).find(Boolean),
   };
 }
 
-async function fetchJson(net, url) {
-  const res = await net.request('api', { url, method: 'GET', headers: HEADERS });
+function mapRankPreview(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.slice(0, 10).flatMap((row) => {
+    const title = String(row?.name || row?.songname || '').trim();
+    if (!title) return [];
+    return [{ title, artistText: String(row?.author || '').trim() }];
+  });
+}
+
+async function fetchJson(net, url, body, headers) {
+  const res = await net.request('api', body === undefined
+    ? { url, method: 'GET', headers: HEADERS }
+    : { url, method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/json', ...headers }, body });
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`酷狗接口返回 HTTP ${res.status}`);
   }
   return JSON.parse(res.body);
 }
 
+function readData(root) {
+  if (Number(root?.status) !== 1 || Number(root.errcode ?? root.err_code ?? root.error_code ?? 0) !== 0 || !root.data) {
+    throw new Error('酷狗音乐目录暂不可用');
+  }
+  return root.data;
+}
+
 module.exports = definePlugin({
-  setup({ catalog, net }) {
-    async function fetchRankSongs(rankId, rankTitle, fallbackCover) {
-      const data = await fetchJson(
-        net,
-        `https://mobilecdnbj.kugou.com/api/v3/rank/song?version=9108&ranktype=1&plat=0&area_code=1&page=1&pagesize=30&rankid=${encodeURIComponent(rankId)}&with_res_tag=0&show_portrait_mv=1`
-      );
-      const info = data && data.data && Array.isArray(data.data.info) ? data.data.info : [];
-      const tracks = info.map(mapSong).filter(Boolean);
-      const playlist = {
-        playlistId: `chart-${rankId}`,
-        title: rankTitle || `酷狗榜单 #${rankId}`,
-        subtitle: `${tracks.length} 首上榜`,
-        description: '',
-        curator: '酷狗排行榜',
-        trackCount: Number((data && data.data && data.data.total) || tracks.length),
-        artworkUrl: httpsUrl(fallbackCover) || (tracks[0] && tracks[0].artworkUrl),
-      };
-      return { playlist, tracks };
+  setup({ catalog, net, crypto }) {
+    let ranksCache;
+
+    function gateway(path, buildBody, headers) {
+      const clienttime = Math.floor(Date.now() / 1000);
+      const params = { appid: APP_ID, clientver: CLIENT_VERSION, clienttime, dfid: '-', mid: '0', uuid: '-' };
+      const body = JSON.stringify(buildBody(clienttime));
+      const fields = Object.keys(params).sort().map((key) => `${key}=${params[key]}`).join('');
+      const signature = crypto.md5(`${REQUEST_SALT}${fields}${body}${REQUEST_SALT}`);
+      const query = Object.entries({ ...params, signature }).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
+      return fetchJson(net, `${GATEWAY}${path}?${query}`, body, headers).then(readData);
     }
 
-    async function fetchRecommendPlaylists(limit) {
-      const data = await fetchJson(net, 'https://m.kugou.com/plist/index&json=true?page=1');
-      const info =
-        data && data.plist && data.plist.list && Array.isArray(data.plist.list.info)
-          ? data.plist.list.info
-          : [];
-      return info.slice(0, limit).map(mapSpecial).filter(Boolean);
+    async function fetchPlaylistCategories() {
+      const groups = await gateway('/pubsongs/v1/get_tags_by_type', () => ({ tag_type: 'collection', tag_id: 0, source: 3 }));
+      if (!Array.isArray(groups)) throw new Error('酷狗歌单分类格式已变化');
+      return groups.flatMap((group) => (group.son || []).flatMap((row) => row?.tag_id && row.tag_name ? [{
+        id: String(row.tag_id), name: row.tag_name, group: group.tag_name,
+      }] : []));
     }
+
+    async function fetchCategoryPlaylists(categoryId, page, limit) {
+      if (!/^\d+$/.test(categoryId)) throw new Error('酷狗歌单分类无效');
+      const data = await gateway('/v2/special_recommend', (clienttime) => ({
+        appid: APP_ID, mid: '0', clientver: CLIENT_VERSION, platform: 'android', clienttime,
+        userid: 0, module_id: 1, page, pagesize: limit,
+        key: crypto.md5(`${APP_ID}${REQUEST_SALT}${CLIENT_VERSION}${clienttime}`),
+        special_recommend: {
+          categoryid: Number(categoryId), withtag: 1, withsong: 0, sort: 1,
+          ugc: 1, is_selected: 0, withrecommend: 1, area_code: 1,
+        },
+        req_multi: 1, retrun_min: 5, return_special_falg: 1,
+      }), { 'X-Router': 'specialrec.service.kugou.com' });
+      if (!Array.isArray(data.special_list)) throw new Error('酷狗分类歌单格式已变化');
+      return {
+        items: data.special_list.map(mapSpecial).filter(Boolean),
+        nextCursor: data.special_list.length && (data.has_next === true || Number(data.has_next) === 1) ? String(page + 1) : null,
+      };
+    }
+
+    async function loadRanks() {
+      if (ranksCache && ranksCache.expires > Date.now()) return ranksCache.items;
+      const data = readData(await fetchJson(net,
+        `${KUGOU_API}/api/v5/rank/list?version=9108&plat=0&showtype=2&parentid=0&apiver=6&area_code=1&withsong=1`));
+      if (!Array.isArray(data.info)) throw new Error('酷狗榜单列表格式已变化');
+      const items = data.info.filter((row) => String(row?.isvol) === '1' && row.rankid).map((row) => ({
+        id: String(row.rankid), title: row.rankname, cover: row.imgurl || row.image || row.pic,
+        description: row.intro,
+        previewTracks: mapRankPreview(row.songinfo),
+      }));
+      if (!items.length) throw new Error('酷狗榜单列表为空');
+      ranksCache = { items, expires: Date.now() + 5 * 60_000 };
+      return items;
+    }
+
+    function mapRank(rank, tracks = [], total = tracks.length) {
+      return {
+        playlistId: `chart-${rank.id}`,
+        title: rank.title || `酷狗榜单 #${rank.id}`,
+        subtitle: total ? `${total} 首上榜` : '',
+        description: String(rank.description || '').slice(0, 2000),
+        curator: '酷狗排行榜',
+        trackCount: total,
+        artworkUrl: httpsUrl(rank.cover) || tracks[0]?.artworkUrl,
+      };
+    }
+
+    async function fetchRankSongs(rankId, page, pageSize) {
+      const data = readData(await fetchJson(
+        net,
+        `${KUGOU_API}/api/v3/rank/song?version=9108&ranktype=1&plat=0&area_code=1&page=${page}&pagesize=${pageSize}&rankid=${encodeURIComponent(rankId)}&with_res_tag=0&show_portrait_mv=1`
+      ));
+      if (!Array.isArray(data.info)) throw new Error('酷狗榜单曲目格式已变化');
+      const tracks = data.info.map(mapSong).filter(Boolean);
+      const total = Number(data.total ?? tracks.length);
+      return { tracks, total, hasMore: data.info.length > 0 && page * pageSize < total };
+    }
+
+    const loadRecommendations = memo(async (page) => {
+      const data = await fetchJson(net, `https://m.kugou.com/plist/index&json=true?page=${page}`);
+      const list = data.plist?.list;
+      if (!Array.isArray(list?.info)) throw new Error('酷狗推荐歌单格式已变化');
+      return {
+        items: list.info.map(mapSpecial).filter(Boolean),
+        nextCursor: list.info.length && (list.has_next === true || Number(list.has_next) === 1) ? String(page + 1) : null,
+      };
+    });
+    const loadCategories = memo(fetchPlaylistCategories, 1, 10 * 60_000);
+    const loadPlaylistMeta = memo((id) => fetchJson(net, `${KUGOU_API}/api/v5/special/info?specialid=${id}`).then(readData));
 
     catalog.register('kg', {
       async search({ query, cursor, limit }) {
@@ -166,95 +255,79 @@ module.exports = definePlugin({
         }
         const total = Number((data && data.data && data.data.total) || 0);
         return {
-          items,
+          items: items.slice(0, pageSize),
           nextCursor: page * pageSize < total ? String(page + 1) : null,
         };
       },
 
-      async discover({ section, limit }) {
-        const count = Math.min(Math.max(8, limit || 16), 24);
-        if (section === 'playlists') {
-          const playlists = await fetchRecommendPlaylists(count);
-          return { items: playlists, nextCursor: null };
-        }
-
-        if (section === 'ranks') {
-          let chartDefs = FALLBACK_RANKS;
-          try {
-            const listData = await fetchJson(
-              net,
-              'https://mobilecdnbj.kugou.com/api/v5/rank/list?version=9108&plat=0&showtype=2&parentid=0&apiver=6&area_code=1&withsong=1'
-            );
-            const raw =
-              listData && listData.data && Array.isArray(listData.data.info)
-                ? listData.data.info
-                : [];
-            const active = raw.filter((c) => String(c.isvol) === '1').slice(0, 6);
-            if (active.length) {
-              chartDefs = active.map((c) => ({
-                id: String(c.rankid),
-                title: String(c.rankname || `酷狗榜单 #${c.rankid}`),
-                cover: c.imgurl || c.image || c.pic,
-              }));
-            }
-          } catch {
-            // use FALLBACK_RANKS
+      async home({ pageId, selection, cursor, limit }) {
+        switch (pageId) {
+          case 'home': return { nodes: [
+            group('shortcuts', 'row', [button('charts', '酷狗排行榜'), button('playlists', '歌单分类')]),
+            section('new', '新歌速递', [feed('new-preview', '新歌')], 'new'),
+            section('recommend', '酷狗精选歌单', [feed('featured', '精选歌单')], 'playlists'),
+          ] };
+          case 'new':
+          case 'new-preview': {
+            const preview = pageId === 'new-preview';
+            const page = offset(cursor, 1);
+            const data = await fetchRankSongs(NEW_RANK_ID, page, preview ? 8 : size(limit));
+            return { title: preview ? undefined : '新歌速递', ...listPage(data.tracks, {
+              type: 'track', layout: preview ? 'row' : 'stack', style: preview ? 'card' : 'row',
+              nextCursor: !preview && data.hasMore ? String(page + 1) : null,
+            }) };
           }
-          const ranks = await Promise.all(
-            chartDefs.map(async (r) => {
-              try {
-                const { playlist, tracks } = await fetchRankSongs(r.id, r.title, r.cover);
-                return { ...playlist, previewTracks: tracks.slice(0, 5) };
-              } catch {
-                return null;
-              }
-            })
-          );
-          return { items: ranks.filter(Boolean), nextCursor: null };
+          case 'featured': return listPage((await loadRecommendations(1)).items.slice(0, 8), { layout: 'row', style: 'feature' });
+          case 'playlists': return { title: '酷狗歌单', nodes: [
+            feed('playlist-filters', '分类', selection),
+            feed('playlist-results', '歌单', selection),
+          ] };
+          case 'playlist-filters':
+            return { nodes: [choices('playlists', '酷狗歌单分类', selection, await loadCategories())] };
+          case 'playlist-results': {
+            const page = offset(cursor, 1);
+            const result = selection ? await fetchCategoryPlaylists(selection, page, size(limit)) : await loadRecommendations(page);
+            return listPage(result.items, { nextCursor: result.nextCursor, empty: '当前分类暂无歌单' });
+          }
+          case 'charts': {
+            const defs = await loadRanks().catch(() => FALLBACK_RANKS);
+            const result = slice(defs, offset(cursor), size(limit, 18));
+            return { title: '酷狗排行榜', ...listPage(result.items.map((rank) => ({
+              ...mapRank(rank), previewTracks: rank.previewTracks?.slice(0, 4) ?? [],
+            })), { style: 'preview', columns: 3, nextCursor: result.nextCursor }) };
+          }
+          default: throw new Error('酷狗页面不存在');
         }
-
-        const [playlists, rankRes] = await Promise.all([
-          fetchRecommendPlaylists(12).catch(() => []),
-          fetchRankSongs('31308', '华语新歌榜').catch(() => ({ tracks: [] })),
-        ]);
-        return {
-          items: [...playlists, ...(rankRes.tracks || []).slice(0, 12)],
-          nextCursor: null,
-        };
       },
 
       async getPlaylist({ playlistId, cursor, limit }) {
         const pidStr = String(playlistId);
+        const page = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 1;
+        const pageSize = Math.min(Math.max(1, limit || 50), 50);
         if (pidStr.startsWith('chart-')) {
           const rid = pidStr.slice(6);
-          const meta = FALLBACK_RANKS.find((r) => r.id === rid);
-          const { playlist, tracks } = await fetchRankSongs(rid, meta ? meta.title : undefined);
-          const offset = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
-          const size = Math.min(Math.max(1, limit || 50), 100);
-          const slice = tracks.slice(offset, offset + size);
+          const [ranks, { tracks, total, hasMore }] = await Promise.all([
+            loadRanks().catch(() => FALLBACK_RANKS), fetchRankSongs(rid, page, pageSize),
+          ]);
+          const rank = ranks.find(({ id }) => id === rid) || { id: rid };
           return {
-            playlist,
-            items: slice,
-            nextCursor: offset + slice.length < tracks.length ? String(offset + slice.length) : null,
+            playlist: mapRank(rank, tracks, total), items: tracks,
+            nextCursor: hasMore ? String(page + 1) : null,
           };
         }
 
-        const page = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 1;
-        const pageSize = Math.min(Math.max(1, limit || 50), 50);
-        const [infoRes, songsRes] = await Promise.all([
+        if (!/^[1-9]\d*$/.test(pidStr)) throw new Error('酷狗歌单 ID 无效');
+        const [meta, songs] = await Promise.all([
+          loadPlaylistMeta(pidStr).catch(() => ({})),
           fetchJson(
             net,
-            `https://mobilecdnbj.kugou.com/api/v5/special/info?specialid=${encodeURIComponent(pidStr)}`
-          ).catch(() => ({ data: {} })),
-          fetchJson(
-            net,
-            `https://mobilecdnbj.kugou.com/api/v3/special/song?specialid=${encodeURIComponent(pidStr)}&page=${page}&pagesize=${pageSize}&plat=0&version=9108`
-          ),
+            `${KUGOU_API}/api/v3/special/song?specialid=${pidStr}&page=${page}&pagesize=${pageSize}&plat=0&version=9108`
+          ).then(readData),
         ]);
-        const meta = (infoRes && infoRes.data) || {};
-        const info = songsRes && songsRes.data && Array.isArray(songsRes.data.info) ? songsRes.data.info : [];
-        const items = info.map(mapSong).filter(Boolean);
-        const total = Number((songsRes && songsRes.data && songsRes.data.total) || meta.songcount || items.length);
+        if (!Array.isArray(songs.info)) throw new Error('酷狗歌单曲目格式已变化');
+        const items = songs.info.map(mapSong).filter(Boolean);
+        const total = Number(songs.total ?? meta.songcount ?? items.length);
+        if (!items.length && (total || !meta.specialname)) throw new Error('酷狗歌单曲目暂不可用');
         const playlist = {
           playlistId: pidStr,
           title: String(meta.specialname || `酷狗歌单 #${pidStr}`).trim(),
@@ -267,7 +340,7 @@ module.exports = definePlugin({
         return {
           playlist,
           items,
-          nextCursor: page * pageSize < total ? String(page + 1) : null,
+          nextCursor: songs.info.length && page * pageSize < total ? String(page + 1) : null,
         };
       },
     });

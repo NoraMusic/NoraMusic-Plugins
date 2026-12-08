@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { MAX_REGISTRY_BYTES, mergeRegistry, parsePublisherRecords, verifyReleaseArtifact } from './nmp.mjs';
 
 const officialReleasePath = /^\/NoraMusic\/NoraMusic-Plugins\/releases\/download\/[^/]+\/[^/]+$/;
+const officialRawPackagePath = /^\/NoraMusic\/NoraMusic-Plugins\/[a-f0-9]{40}\/packages\/[^/]+$/;
 
 export async function verifyRelease({ index, previous, publisherRecords, checkDownloads = false, fetchPackage = fetch }) {
   const folder = dirname(index);
@@ -53,8 +54,10 @@ export async function verifyRelease({ index, previous, publisherRecords, checkDo
 async function verifyDownload(entry, fetchPackage) {
   const file = fileName(entry);
   const url = new URL(entry.url);
-  if (url.origin !== 'https://github.com' || url.search || !officialReleasePath.test(url.pathname)) {
-    throw new Error(`Expected an official GitHub Release URL for ${file}`);
+  const releaseAsset = url.origin === 'https://github.com' && officialReleasePath.test(url.pathname);
+  const rawPackage = url.origin === 'https://raw.githubusercontent.com' && officialRawPackagePath.test(url.pathname);
+  if (url.search || (!releaseAsset && !rawPackage)) {
+    throw new Error(`Expected an official GitHub Release URL or a commit-pinned GitHub Raw package URL for ${file}`);
   }
   const signal = AbortSignal.timeout(20_000);
   const request = (address) => fetchPackage(address, {
@@ -64,6 +67,7 @@ async function verifyDownload(entry, fetchPackage) {
   if ([301, 302, 303, 307, 308].includes(response.status)) {
     const location = response.headers.get('location');
     await response.body?.cancel().catch(() => {});
+    if (rawPackage) throw new Error(`Unexpected GitHub Raw redirect for ${file}`);
     const asset = location && URL.parse(location, url);
     if (!asset || asset.protocol !== 'https:' || asset.origin !== 'https://release-assets.githubusercontent.com'
       || asset.username || asset.password || asset.hash) {

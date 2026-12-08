@@ -1,3 +1,6 @@
+// @nora-sdk-home
+const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
+
 const HEADERS = {
   'User-Agent': 'NoraMusic/0.1',
   Accept: 'application/json',
@@ -11,6 +14,10 @@ const BANG_LIST = [
   { id: '145', title: '酷我会员畅听榜' },
   { id: '187', title: '流行趋势榜' },
 ];
+const COVER_ORIGINS = Object.fromEntries([1, 2, 3, 4].flatMap((n) => [
+  [`img${n}.kwcdn.kuwo.cn`, `https://img${n}.kuwo.cn`],
+  [`img${n}.kuwo.cn`, `https://img${n}.kuwo.cn`],
+]));
 
 function decodeHtml(str) {
   return String(str || '')
@@ -25,12 +32,14 @@ function decodeHtml(str) {
 
 function httpsUrl(url) {
   if (typeof url !== 'string' || !url.trim()) return undefined;
-  let clean = url.trim();
-  if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
-    clean = `https://img1.kuwo.cn/star/albumcover/${clean.replace(/^\/+/, '')}`;
+  const clean = url.trim().replace(/^\/\//, 'https://').replace(/^http:\/\//i, 'https://')
+    .replace(/^(https:\/\/img[1-4])\.kwcdn\.kuwo\.cn(?=[:/])/, '$1.kuwo.cn')
+    .replace(/^(https:\/\/[^/]+):81\//, '$1/');
+  if (clean.startsWith('https://')) return clean;
+  if (/^(?:\/?star\/|[\w-]+\/)[\w./-]+\.(?:jpg|jpeg|png|webp)$/i.test(clean)) {
+    const path = clean.replace(/^\/+/, '');
+    return `https://img1.kuwo.cn/${path.startsWith('star/') ? path : `star/albumcover/${path}`}`;
   }
-  clean = clean.replace(/^http:\/\//i, 'https://').replace(':81/', '/');
-  return clean.startsWith('https://') ? clean : undefined;
 }
 
 function parseLooseJson(body) {
@@ -66,18 +75,10 @@ function mapSong(row) {
   const album = decodeHtml(row.ALBUM || row.album || '') || undefined;
   // song_duration takes priority (chart duration field is a rank stat)
   const durSec = Number(row.song_duration || row.DURATION || row.duration || 0);
-  const artworkUrl = httpsUrl(
-    row.albumpic ||
-      row.albumPic ||
-      row.web_albumpic ||
-      row.webAlbumpic ||
-      row.pic ||
-      row.PIC ||
-      row.MUSICPIC ||
-      row.web_albumpic_short ||
-      row.webAlbumpicShort ||
-      row.albumpic_short
-  );
+  const artworkUrl = [
+    row.albumpic, row.albumPic, row.web_albumpic, row.webAlbumpic,
+    row.pic, row.PIC, row.MUSICPIC, row.web_albumpic_short, row.webAlbumpicShort, row.albumpic_short,
+  ].map(httpsUrl).find(Boolean);
   return {
     platform: 'kw',
     trackId: rawId,
@@ -86,6 +87,9 @@ function mapSong(row) {
     album,
     durationMs: durSec > 0 ? durSec * 1000 : undefined,
     artworkUrl,
+    artworkLookupUrl: artworkUrl ? undefined
+      : `https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=1000&size=1000&rid=${rawId}`,
+    artworkLookupOrigins: artworkUrl ? undefined : COVER_ORIGINS,
     qualities: parseQualities(row.N_MINFO || row.MINFO || row.n_minfo),
     sourceBindings: {
       lx: {
@@ -109,49 +113,113 @@ async function fetchJson(net, url) {
 
 module.exports = definePlugin({
   setup({ catalog, net }) {
-    async function fetchBangDetail(bangId, fallbackTitle) {
+    const classify = 'https://wapi.kuwo.cn/api/pc/classify/playlist';
+    const tagParams = 'cmd=rcm_keyword_playlist&user=0&prod=kwplayer_pc_9.0.5.0&vipver=9.0.5.0&source=kwplayer_pc_9.0.5.0&loginUid=0&loginSid=0';
+
+    async function fetchPlaylistCategories() {
+      const read = async (method) => {
+        const data = await fetchJson(net, `${classify}/${method}?${tagParams}`);
+        if (Number(data.code) !== 200 || !Array.isArray(data.data)) throw new Error('酷我歌单分类暂不可用');
+        return data.data.flatMap((group) => (group.data || []).flatMap((row) =>
+          ['10000', '43'].includes(String(row?.digest)) && row.id != null && row.name
+            ? [{ id: `${row.id}-${row.digest}`, name: row.name, group: group.name }]
+            : []));
+      };
+      const [categories, popular] = await Promise.all([read('getTagList'), read('getRcmTagList').catch(() => [])]);
+      const hotIds = new Set(popular.map(({ id }) => id));
+      const ids = new Set(categories.map(({ id }) => id));
+      return [
+        ...categories.map((item) => ({ ...item, hot: hotIds.has(item.id) })),
+        ...popular.filter(({ id }) => !ids.has(id)).map((item) => ({ ...item, hot: true })),
+      ];
+    }
+
+    function mapPlaylist(pl) {
+      if (!pl?.id || !['8', ''].includes(String(pl.digest || ''))) return null;
+      const count = Number(pl.listencnt || 0);
+      return {
+        playlistId: String(pl.id),
+        title: decodeHtml(pl.name || pl.title || '酷我精选歌单'),
+        subtitle: count >= 10000 ? `${Math.round(count / 10000)} 万播放` : '酷我推荐',
+        description: decodeHtml(pl.info || pl.desc || pl.intro || '').slice(0, 2000),
+        curator: decodeHtml(pl.uname || '酷我音乐'),
+        trackCount: Number(pl.total || 0),
+        artworkUrl: httpsUrl(pl.img) || httpsUrl(pl.pic),
+      };
+    }
+
+    async function fetchBangDetail(bangId, fallbackTitle, page = 0, pageSize = 12) {
       const data = await fetchJson(
         net,
-        `https://kbangserver.kuwo.cn/ksong.s?id=${encodeURIComponent(bangId)}&from=pc&fmt=json&type=bang&data=content&show_copyright_off=0&pcmp4=1&isbang=1&pn=0&rn=30`
+        `https://kbangserver.kuwo.cn/ksong.s?id=${encodeURIComponent(bangId)}&from=pc&fmt=json&type=bang&data=content&show_copyright_off=0&pcmp4=1&isbang=1&pn=${page}&rn=${pageSize}`
       );
       const list =
         (data && (data.musiclist || data.musicList)) ||
-        (data && data.data && (data.data.musiclist || data.data.musicList)) ||
-        [];
-      const tracks = (Array.isArray(list) ? list : []).map(mapSong).filter(Boolean);
+        (data && data.data && (data.data.musiclist || data.data.musicList));
+      if (!Array.isArray(list)) throw new Error('酷我榜单列表格式已变化');
+      const tracks = list.map(mapSong).filter(Boolean);
       const playlist = {
         playlistId: `chart-${bangId}`,
         title: decodeHtml(data && data.name) || fallbackTitle || `酷我榜单 #${bangId}`,
         subtitle: (data && data.pub) || `${tracks.length} 首上榜`,
         description: decodeHtml((data && data.info) || ''),
         curator: '酷我排行榜',
-        trackCount: Number((data && (data.num || data.total)) || tracks.length),
-        artworkUrl: httpsUrl((data && data.pic) || (tracks[0] && tracks[0].artworkUrl)),
+        trackCount: Number(data.num ?? data.total ?? data.data?.num ?? data.data?.total ?? tracks.length),
+        artworkUrl: [data.pic, data.v9_pic2, tracks[0]?.artworkUrl].map(httpsUrl).find(Boolean),
       };
-      return { playlist, tracks };
+      return { playlist, tracks, hasMore: list.length > 0 && (page + 1) * pageSize < playlist.trackCount };
     }
 
-    async function fetchRecommendPlaylists(limit) {
+    const loadCollection = memo(async (id) => {
+      const sections = await fetchJson(net,
+        `https://mobileinterfaces.kuwo.cn/er.s?type=get_pc_qz_data&f=web&prod=pc&id=${id}`);
+      if (!Array.isArray(sections)) throw new Error('酷我专题歌单暂不可用');
+      const rows = sections.flatMap((section) => Array.isArray(section?.list) ? section.list : []);
+      return rows.filter((row) => ['songlist', 'list'].includes(row?.type)).map(mapPlaylist).filter(Boolean);
+    });
+
+    async function fetchRecommendPlaylists(limit, categoryId, page = 1) {
+      const category = categoryId?.match(/^(\d+)-(10000|43)$/);
+      if (categoryId && !category) throw new Error('酷我歌单分类无效');
+      if (category?.[2] === '43') {
+        const items = await loadCollection(category[1]);
+        return {
+          items: items.slice((page - 1) * limit, page * limit),
+          nextCursor: page * limit < items.length ? String(page + 1) : null,
+        };
+      }
       const data = await fetchJson(
         net,
-        `https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&pn=1&rn=${limit}&order=hot`
+        category ? `${classify}/getTagPlayList?id=${category[1]}&pn=${page}&rn=${limit}&order=hot`
+          : `${classify}/getRcmPlayList?loginUid=0&loginSid=0&pn=${page}&rn=${limit}&order=hot`
       );
-      const list = data && data.data && Array.isArray(data.data.data) ? data.data.data : [];
-      return list
-        .filter((pl) => pl && pl.id && (!pl.digest || String(pl.digest) === '8'))
-        .map((pl) => {
-          const cnt = Number(pl.listencnt || 0);
-          return {
-            playlistId: String(pl.id),
-            title: decodeHtml(pl.name || pl.title || '酷我精选歌单'),
-            subtitle: cnt >= 10000 ? `${Math.round(cnt / 10000)} 万播放` : '酷我推荐',
-            description: decodeHtml(pl.info || pl.desc || pl.intro || ''),
-            curator: decodeHtml(pl.uname || '酷我音乐'),
-            trackCount: Number(pl.total || 0),
-            artworkUrl: httpsUrl(pl.img || pl.pic),
-          };
-        });
+      const rows = data.data?.data;
+      if (!Array.isArray(rows)) throw new Error('酷我歌单列表暂不可用');
+      return {
+        items: rows.map(mapPlaylist).filter(Boolean),
+        nextCursor: rows.length > 0 && page * limit < Number(data.data.total) ? String(page + 1) : null,
+      };
     }
+
+    const loadCategories = memo(fetchPlaylistCategories, 1, 10 * 60_000);
+    const loadRanks = memo(async () => {
+      const root = await fetchJson(net, 'https://qukudata.kuwo.cn/q.k?op=query&cont=tree&node=2&pn=0&rn=1000&fmt=json&level=2');
+      const ranks = new Map();
+      function collect(rows) {
+        for (const row of rows) {
+          if (row?.child?.length) collect(row.child);
+          else if (['1', '2'].includes(String(row?.source)) && row.sourceid && row.name) {
+            const id = String(row.sourceid);
+            ranks.set(id, {
+              id, title: decodeHtml(row.name), artworks: [row.pic, row.pic70, row.img, row.image],
+            });
+          }
+        }
+      }
+      if (Array.isArray(root.child)) collect(root.child);
+      if (!ranks.size) throw new Error('酷我榜单列表暂不可用');
+      return [...ranks.values()];
+    }, 1);
 
     catalog.register('kw', {
       async search({ query, cursor, limit }) {
@@ -172,35 +240,43 @@ module.exports = definePlugin({
         };
       },
 
-      async discover({ section, limit }) {
-        const count = Math.min(Math.max(8, limit || 16), 24);
-        if (section === 'playlists') {
-          const playlists = await fetchRecommendPlaylists(count);
-          return { items: playlists, nextCursor: null };
+      async home({ pageId, selection, cursor, limit }) {
+        switch (pageId) {
+          case 'home': return { nodes: [
+            group('shortcuts', 'row', [button('charts', '酷我排行榜'), button('playlists', '歌单分类')]),
+            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'new'),
+            section('recommend', '酷我推荐歌单', [feed('featured', '推荐歌单')], 'playlists'),
+          ] };
+          case 'new':
+          case 'new-preview': {
+            const preview = pageId === 'new-preview';
+            const page = offset(cursor);
+            const data = await fetchBangDetail('17', '酷我新歌榜', page, preview ? 8 : size(limit));
+            return { title: preview ? undefined : '新歌速递', ...listPage(data.tracks, {
+              type: 'track', layout: preview ? 'row' : 'stack', style: preview ? 'card' : 'row',
+              nextCursor: !preview && data.hasMore ? String(page + 1) : null,
+            }) };
+          }
+          case 'featured': return listPage((await fetchRecommendPlaylists(6)).items, { layout: 'row' });
+          case 'playlists': return { title: '酷我歌单', nodes: [
+            feed('playlist-filters', '分类', selection),
+            feed('playlist-results', '歌单', selection),
+          ] };
+          case 'playlist-filters':
+            return { nodes: [choices('playlists', '酷我歌单分类', selection, await loadCategories())] };
+          case 'playlist-results': {
+            const result = await fetchRecommendPlaylists(size(limit), selection, offset(cursor, 1));
+            return listPage(result.items, { nextCursor: result.nextCursor, empty: '当前分类暂无歌单' });
+          }
+          case 'charts': {
+            const ranks = await loadRanks().catch(() => BANG_LIST);
+            const result = slice(ranks, offset(cursor), size(limit, 18));
+            return { title: '酷我排行榜', ...listPage(result.items.map(({ id, title, artworks }) => ({
+              playlistId: `chart-${id}`, title, curator: '酷我排行榜', artworkUrl: artworks?.map(httpsUrl).find(Boolean),
+            })), { nextCursor: result.nextCursor }) };
+          }
+          default: throw new Error('酷我页面不存在');
         }
-
-        if (section === 'ranks') {
-          const ranks = await Promise.all(
-            BANG_LIST.map(async (b) => {
-              try {
-                const { playlist, tracks } = await fetchBangDetail(b.id, b.title);
-                return { ...playlist, previewTracks: tracks.slice(0, 5) };
-              } catch {
-                return null;
-              }
-            })
-          );
-          return { items: ranks.filter(Boolean), nextCursor: null };
-        }
-
-        const [playlists, newBang] = await Promise.all([
-          fetchRecommendPlaylists(12).catch(() => []),
-          fetchBangDetail('17', '酷我新歌榜').catch(() => ({ tracks: [] })),
-        ]);
-        return {
-          items: [...playlists, ...(newBang.tracks || []).slice(0, 12)],
-          nextCursor: null,
-        };
       },
 
       async getPlaylist({ playlistId, cursor, limit }) {
@@ -208,14 +284,13 @@ module.exports = definePlugin({
         if (pidStr.startsWith('chart-')) {
           const bid = pidStr.slice(6);
           const meta = BANG_LIST.find((b) => b.id === bid);
-          const { playlist, tracks } = await fetchBangDetail(bid, meta ? meta.title : undefined);
-          const offset = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
-          const size = Math.min(Math.max(1, limit || 50), 100);
-          const slice = tracks.slice(offset, offset + size);
+          const page = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
+          const size = Math.min(Math.max(1, limit || 50), 50);
+          const { playlist, tracks, hasMore } = await fetchBangDetail(bid, meta?.title, page, size);
           return {
             playlist,
-            items: slice,
-            nextCursor: offset + slice.length < tracks.length ? String(offset + slice.length) : null,
+            items: tracks,
+            nextCursor: hasMore ? String(page + 1) : null,
           };
         }
 
@@ -225,7 +300,8 @@ module.exports = definePlugin({
           net,
           `https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=${encodeURIComponent(pidStr)}&pn=${page}&rn=${pageSize}&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1`
         );
-        const list = Array.isArray(data && data.musiclist) ? data.musiclist : [];
+        if (!Array.isArray(data?.musiclist)) throw new Error('酷我歌单曲目暂不可用');
+        const list = data.musiclist;
         const items = list.map(mapSong).filter(Boolean);
         const total = Number((data && data.total) || items.length);
         const playlist = {
@@ -240,7 +316,7 @@ module.exports = definePlugin({
         return {
           playlist,
           items,
-          nextCursor: (page + 1) * pageSize < total ? String(page + 1) : null,
+          nextCursor: list.length > 0 && (page + 1) * pageSize < total ? String(page + 1) : null,
         };
       },
     });

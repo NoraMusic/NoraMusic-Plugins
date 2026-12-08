@@ -1,0 +1,12 @@
+[
+  {
+    "publisherId": "com.noramusic",
+    "name": "NoraMusic",
+    "spki": "MCowBQYDK2VwAyEAtWJMInHnfFu2dsECmarmdr49HPDciCJzp+INZxdZ20o="
+  },
+  {
+    "publisherId": "com.noramusic.examples",
+    "name": "NoraMusic",
+    "spki": "MCowBQYDK2VwAyEATC9qaJ2yS8/Hgu6fS2Twwymg1stDrzlqA2/7dWFZm4k="
+  }
+]

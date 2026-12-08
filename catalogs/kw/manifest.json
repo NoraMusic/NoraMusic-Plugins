@@ -5,8 +5,8 @@
   "publisherId": "com.noramusic",
   "name": "酷我音乐曲库",
   "description": "接入酷我音乐主页推荐、官方飙升与热歌榜、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
-  "version": "1.0.0",
-  "minAppVersion": "0.1.0",
+  "version": "1.0.3",
+  "minAppVersion": "0.1.4",
   "kind": "catalog",
   "entry": "index.js",
   "storageSchemaVersion": 1,
@@ -14,8 +14,7 @@
     {
       "key": "kw",
       "platforms": ["kw"],
-      "methods": ["search", "discover", "getPlaylist"],
-      "discoverSections": ["recommend", "ranks", "playlists"]
+      "methods": ["search", "home", "getPlaylist"]
     }
   ],
   "permissions": [
@@ -27,7 +26,9 @@
         "https://search.kuwo.cn",
         "https://wapi.kuwo.cn",
         "https://kbangserver.kuwo.cn",
-        "https://nplserver.kuwo.cn"
+        "https://qukudata.kuwo.cn",
+        "https://nplserver.kuwo.cn",
+        "https://mobileinterfaces.kuwo.cn"
       ],
       "reason": "获取酷我音乐推荐歌单、排行榜、歌单详情与歌曲搜索结果"
     },
@@ -40,7 +41,7 @@
         "https://img2.kuwo.cn",
         "https://img3.kuwo.cn",
         "https://img4.kuwo.cn",
-        "https://img1.kwcdn.kuwo.cn",
+        "https://artistpicserver.kuwo.cn",
         "https://star.kuwo.cn"
       ],
       "reason": "加载酷我音乐歌曲与歌单封面图片"

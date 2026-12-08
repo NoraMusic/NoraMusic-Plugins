@@ -1,3 +1,6 @@
+// @nora-sdk-home
+const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
+
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0',
   Accept: 'application/json',
@@ -6,11 +9,26 @@ const WEB_QS = 'aid=386088&device_platform=web&channel=pc_web';
 
 // Exact 4 official chart IDs used by NoraMusic mobile Qishui adapter
 const QS_CHARTS = [
-  { id: '7036274230471712007', title: '汽水热歌榜' },
-  { id: '7060812597884869927', title: '汽水新歌榜' },
-  { id: '7061475546400005410', title: '汽水欧美榜' },
-  { id: '7415959718721494311', title: '汽水音乐人歌曲榜' },
+  { id: '7036274230471712007', title: '汽水热歌榜', group: '站内榜' },
+  { id: '7060812597884869927', title: '汽水新歌榜', group: '站内榜' },
+  { id: '7061475546400005410', title: '汽水欧美榜', group: '语种榜' },
+  { id: '7415959718721494311', title: '汽水音乐人歌曲榜', group: '音乐人榜' },
 ];
+
+// These are the PC discover channel IDs used by the mobile catalog.
+const PLAYLIST_CATEGORIES = [
+  ['14', '流行', '曲风', true], ['8', '华语', '曲风', true],
+  ['9', '欧美', '曲风', true], ['20', '国风', '曲风', true],
+  ['18', '民谣', '曲风'], ['15', '摇滚', '曲风'], ['38', '说唱', '曲风'],
+  ['16', '电子', '曲风'], ['19', 'R&B', '曲风'], ['69', '治愈', '场景'],
+  ['45', '睡前', '场景'], ['40', '学习', '场景'],
+].map(([id, name, group, hot]) => ({ id, name, group, hot }));
+
+const GENRE_NAMES = {
+  Pop: '流行', 'Chinese Pop': '华语流行', 'Chinese Style': '国风',
+  Rock: '摇滚', Electronic: '电子', Folk: '民谣', Rap: '说唱',
+  'Hip Hop': '嘻哈', 'Hip-Hop': '嘻哈', Jazz: '爵士', Classical: '古典',
+};
 
 function httpsUrl(url) {
   if (typeof url !== 'string' || !url.trim()) return undefined;
@@ -29,18 +47,14 @@ function resolveCover(cover) {
   for (const raw of urls) {
     const base = httpsUrl(raw);
     if (!base) continue;
-    try {
-      const u = new URL(base);
-      if ((u.pathname === '' || u.pathname === '/' || base.endsWith('/')) && uri) {
-        const suffix = uri.includes('~')
-          ? uri
-          : `${uri}~tplv-b829550vbb-crop-center:720:720.jpg`;
-        return `${base.replace(/\/+$/, '')}/${suffix.replace(/^\/+/, '')}`;
-      }
-      return base;
-    } catch {
-      return base;
+    // QuickJS has no browser URL global. A CDN base is either a bare origin or ends in a slash.
+    if (/^https:\/\/[^/?#]+$/.test(base) || base.endsWith('/')) {
+      if (!uri) continue;
+      const template = /^[\w-]+$/.test(cover.template_prefix || '') ? cover.template_prefix : 'tplv-b829550vbb';
+      const suffix = uri.includes('~') ? uri : `${uri}~${template}-crop-center:720:720.jpg`;
+      return `${base.replace(/\/+$/, '')}/${suffix.replace(/^\/+/, '')}`;
     }
+    return base;
   }
   return httpsUrl(cover.url || cover.cover_url);
 }
@@ -55,6 +69,12 @@ function mapTrack(raw) {
   const albumObj = raw.album || {};
   const durationMs = Number(raw.duration || 0);
   const artworkUrl = resolveCover(raw.url_cover) || resolveCover(albumObj.url_cover);
+  const genres = (Array.isArray(raw.tags) ? raw.tags : []).flatMap((tag) => {
+    if (tag?.category?.tag_name !== 'Genre') return [];
+    return [tag.first_level_tag?.tag_name, tag.second_level_tag?.tag_name]
+      .filter((name) => typeof name === 'string' && name.trim())
+      .map((name) => Object.hasOwn(GENRE_NAMES, name) ? GENRE_NAMES[name] : name);
+  });
 
   return {
     platform: 'qs',
@@ -64,6 +84,7 @@ function mapTrack(raw) {
     album: typeof albumObj.name === 'string' && albumObj.name.trim() ? albumObj.name.trim() : undefined,
     durationMs: durationMs > 0 ? durationMs : undefined,
     artworkUrl,
+    genres: genres.length ? [...new Set(genres)] : undefined,
     qualities: ['128k', '320k', 'flac'],
     sourceBindings: {
       lx: {
@@ -114,33 +135,53 @@ async function fetchJson(net, url, options = {}) {
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`汽水音乐接口返回 HTTP ${res.status}`);
   }
-  return JSON.parse(res.body);
+  const data = JSON.parse(res.body);
+  if (Number(data?.status_info?.status_code ?? 0) !== 0) throw new Error('汽水音乐目录暂不可用');
+  return data;
 }
 
 module.exports = definePlugin({
   setup({ catalog, net }) {
-    async function fetchChartDetail(chartId, fallbackTitle) {
+    const chartCache = new Map();
+    const chartCacheTtl = 2 * 60_000;
+
+    async function fetchChartDetail(chartId) {
+      const id = String(chartId);
+      const cached = chartCache.get(id);
+      if (cached && cached.expiresAt > Date.now()) {
+        chartCache.delete(id);
+        chartCache.set(id, cached);
+        return cached;
+      }
       const data = await fetchJson(
         net,
-        `https://api.qishui.com/luna/pc/charts/${encodeURIComponent(chartId)}?${WEB_QS}`
+        `https://api.qishui.com/luna/pc/charts/${encodeURIComponent(id)}?${WEB_QS}`
       );
-      const chart = (data && data.chart) || {};
-      const ranks = Array.isArray(chart.track_ranks) ? chart.track_ranks : [];
+      const chart = data.chart;
+      if (String(chart?.id) !== id || !Array.isArray(chart.track_ranks)) throw new Error('未找到汽水榜单');
+      const chartMeta = QS_CHARTS.find((rank) => rank.id === id);
+      const ranks = chart.track_ranks;
       const tracks = ranks.map((r) => mapTrack(r && r.track)).filter(Boolean);
       const style = chart.style || {};
       const playlist = {
-        playlistId: `chart-${chart.id || chartId}`,
-        title: String(chart.title || fallbackTitle || `汽水榜单 #${chartId}`).trim(),
+        playlistId: `chart-${id}`,
+        title: String(chart.title || chartMeta?.title || `汽水榜单 #${chartId}`).trim(),
         subtitle: String(style.desc || `${tracks.length} 首上榜`).trim(),
         description: String(style.desc || '').trim().slice(0, 500),
         curator: '汽水音乐',
         trackCount: tracks.length,
-        artworkUrl: httpsUrl(style.bg_url) || (tracks[0] && tracks[0].artworkUrl),
+        artworkUrl: resolveCover(style.bg_url) || tracks[0]?.artworkUrl,
+        rankGroup: chartMeta?.group,
       };
-      return { playlist, tracks };
+      const result = { playlist, tracks, expiresAt: Date.now() + chartCacheTtl };
+      chartCache.delete(id);
+      chartCache.set(id, result);
+      while (chartCache.size > 8) chartCache.delete(chartCache.keys().next().value);
+      return result;
     }
 
-    async function fetchDiscoverPlaylists(limit) {
+    const loadDiscoverPlaylists = memo(async (categoryId) => {
+      if (categoryId && !PLAYLIST_CATEGORIES.some(({ id }) => id === categoryId)) throw new Error('汽水歌单分类无效');
       const data = await fetchJson(
         net,
         `https://api.qishui.com/luna/pc/discover/mix?${WEB_QS}`,
@@ -150,11 +191,12 @@ module.exports = definePlugin({
           body: JSON.stringify({
             block_type: 'discover_playlist_mix',
             feed_discover_extra: {},
-            sub_channel_id: 0,
+            sub_channel_id: categoryId ? Number(categoryId) : 0,
           }),
         }
       );
-      const blocks = Array.isArray(data && data.inner_block) ? data.inner_block : [];
+      const blocks = data.inner_block;
+      if (!Array.isArray(blocks)) throw new Error('汽水歌单列表格式已变化');
       const playlists = [];
       const seen = new Set();
       for (const block of blocks) {
@@ -182,8 +224,8 @@ module.exports = definePlugin({
           });
         }
       }
-      return playlists.slice(0, limit);
-    }
+      return playlists;
+    });
 
     catalog.register('qs', {
       async search({ query, cursor, limit }) {
@@ -206,46 +248,67 @@ module.exports = definePlugin({
         return { items, nextCursor };
       },
 
-      async discover({ section, limit }) {
-        const count = Math.min(Math.max(8, limit || 16), 24);
-        if (section === 'playlists') {
-          const playlists = await fetchDiscoverPlaylists(count);
-          return { items: playlists, nextCursor: null };
-        }
-
-        if (section === 'ranks') {
-          const ranks = await Promise.all(
-            QS_CHARTS.map(async (chart) => {
+      async home({ pageId, selection, cursor, limit }) {
+        switch (pageId) {
+          case 'home': return { nodes: [
+            group('shortcuts', 'row', [button('playlists', '按风格找歌单'), button('charts', '汽水榜单')]),
+            section('playlists', '汽水精选', [feed('featured', '精选歌单')], 'playlists'),
+            section('new-music', '汽水新歌', [feed('new-preview', '新歌')], 'new', '按曲风浏览'),
+          ] };
+          case 'featured': return listPage((await loadDiscoverPlaylists()).slice(0, 8), { layout: 'row', style: 'feature' });
+          case 'new':
+          case 'new-preview': {
+            const preview = pageId === 'new-preview';
+            const { tracks } = await fetchChartDetail(QS_CHARTS[1].id);
+            const genres = [...new Set(tracks.flatMap((track) => track.genres ?? []))];
+            const selected = genres.includes(selection) ? selection : undefined;
+            const filtered = selected ? tracks.filter((track) => track.genres?.includes(selected)) : tracks;
+            const result = slice(filtered, offset(cursor), preview ? 8 : size(limit));
+            const page = listPage(result.items, {
+              type: 'track', layout: preview ? 'row' : 'stack', style: preview ? 'card' : 'row',
+              nextCursor: preview ? null : result.nextCursor,
+            });
+            if (!preview && !cursor && genres.length) {
+              page.nodes.unshift(choices('new', '汽水新歌曲风', selected, genres.map((name) => ({ id: name, name }))));
+            }
+            return { title: preview ? undefined : '汽水新歌', ...page };
+          }
+          case 'playlists': return { title: '汽水歌单', nodes: [
+            choices('playlists', '汽水歌单分类', selection, PLAYLIST_CATEGORIES),
+            feed('playlist-results', '歌单', selection),
+          ] };
+          case 'playlist-results': {
+            const result = slice(await loadDiscoverPlaylists(selection), offset(cursor), size(limit));
+            return listPage(result.items, { nextCursor: result.nextCursor, empty: '当前分类暂无歌单' });
+          }
+          case 'charts': {
+            const groups = [...new Set(QS_CHARTS.map((chart) => chart.group))];
+            return { title: '汽水榜单', nodes: groups.map((name, index) =>
+              section(`chart-group-${index}`, name, [feed('chart-previews', '榜单', name)])) };
+          }
+          case 'chart-previews': {
+            const charts = QS_CHARTS.filter(({ group }) => group === selection);
+            const items = await Promise.all(charts.map(async (chart) => {
               try {
-                const { playlist, tracks } = await fetchChartDetail(chart.id, chart.title);
-                return { ...playlist, previewTracks: tracks.slice(0, 5) };
+                const { playlist, tracks } = await fetchChartDetail(chart.id);
+                return { ...playlist, previewTracks: tracks.slice(0, 4) };
               } catch {
-                return null;
+                return { playlistId: `chart-${chart.id}`, title: chart.title, curator: '汽水音乐' };
               }
-            })
-          );
-          return { items: ranks.filter(Boolean), nextCursor: null };
+            }));
+            return listPage(items, { style: 'preview', columns: 3 });
+          }
+          default: throw new Error('汽水页面不存在');
         }
-
-        // recommend: discover_playlist_mix + 汽水新歌榜 tracks
-        const [playlists, newChart] = await Promise.all([
-          fetchDiscoverPlaylists(12).catch(() => []),
-          fetchChartDetail(QS_CHARTS[1].id, QS_CHARTS[1].title).catch(() => ({ tracks: [] })),
-        ]);
-        return {
-          items: [...playlists, ...(newChart.tracks || []).slice(0, 12)],
-          nextCursor: null,
-        };
       },
 
       async getPlaylist({ playlistId, cursor, limit }) {
         const pidStr = String(playlistId);
         if (pidStr.startsWith('chart-')) {
           const cid = pidStr.slice(6);
-          const meta = QS_CHARTS.find((c) => c.id === cid);
-          const { playlist, tracks } = await fetchChartDetail(cid, meta ? meta.title : undefined);
+          const { playlist, tracks } = await fetchChartDetail(cid);
           const offset = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
-          const size = Math.min(Math.max(1, limit || 50), 100);
+          const size = Math.min(Math.max(1, limit || 50), 50);
           const slice = tracks.slice(offset, offset + size);
           return {
             playlist,
@@ -255,7 +318,7 @@ module.exports = definePlugin({
         }
 
         const cur = cursor || '0';
-        const count = Math.min(Math.max(1, limit || 50), 100);
+        const count = Math.min(Math.max(1, limit || 50), 50);
         const data = await fetchJson(
           net,
           `https://api.qishui.com/luna/pc/playlist/detail?${WEB_QS}&playlist_id=${encodeURIComponent(pidStr)}&cursor=${encodeURIComponent(cur)}&count=${count}`
@@ -276,7 +339,7 @@ module.exports = definePlugin({
           artworkUrl: resolveCover(pl.url_cover) || (items[0] && items[0].artworkUrl),
         };
         const nextCursor =
-          data && data.has_more && data.next_cursor && String(data.next_cursor) !== cur
+          resources.length > 0 && data.has_more === true && data.next_cursor && String(data.next_cursor) !== cur
             ? String(data.next_cursor)
             : null;
         return { playlist, items, nextCursor };

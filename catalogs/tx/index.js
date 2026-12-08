@@ -1,3 +1,6 @@
+// @nora-sdk-home
+const { button, feed, section, group, choices, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
+
 const HEADERS = {
   Accept: 'application/json',
   Referer: 'https://y.qq.com/',
@@ -6,7 +9,7 @@ const COMMON_QS = 'format=json&inCharset=utf8&outCharset=utf-8';
 
 function httpsUrl(url) {
   if (typeof url !== 'string' || !url.trim()) return undefined;
-  const clean = url.trim().replace(/^http:\/\//i, 'https://');
+  const clean = url.trim().replace(/^\/\//, 'https://').replace(/^http:\/\//i, 'https://');
   return clean.startsWith('https://') ? clean : undefined;
 }
 
@@ -85,74 +88,163 @@ async function fetchJson(net, url, options = {}) {
 
 module.exports = definePlugin({
   setup({ catalog, net }) {
-    let periodCache = null;
-
-    async function loadChartPeriods() {
-      if (periodCache) return periodCache;
-      const map = new Map();
-      try {
-        const res = await net.request('api', {
-          url: 'https://c.y.qq.com/node/pc/wk_v15/top.html',
-          method: 'GET',
-          headers: HEADERS,
-        });
-        const re = /data-tid="[^"]*\/(\d+)"[^>]*data-date="([^"]+)"/g;
-        let m;
-        while ((m = re.exec(res.body)) !== null) {
-          map.set(m[1], m[2]);
-        }
-      } catch {
-        // optional period fallback
-      }
-      periodCache = map;
-      return map;
+    function musicu(payload) {
+      return fetchJson(net, `https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(JSON.stringify(payload))}`);
     }
 
-    async function fetchToplistDetail(topId, fallbackTitle, fallbackCover) {
-      const periods = await loadChartPeriods();
-      const period = periods.get(String(topId)) || '';
-      const payload = {
-        toplist: {
-          module: 'musicToplist.ToplistInfoServer',
-          method: 'GetDetail',
-          param: {
-            topid: Number(topId),
-            num: 30,
-            offset: 0,
-            ...(period ? { period } : {}),
-          },
+    const loadLegacyPlaylist = memo(async (id) => {
+      const data = await fetchJson(
+        net,
+        `https://c.y.qq.com/v8/fcg-bin/fcg_v8_playlist_cp.fcg?${COMMON_QS}&id=${encodeURIComponent(id)}&newsong=1`
+      );
+      const cdlist = (data && data.data && data.data.cdlist) || (data && data.cdlist) || [];
+      const cd = Array.isArray(cdlist) ? cdlist[0] : null;
+      if (!cd) throw new Error('未找到对应的 QQ 音乐歌单');
+      const tracks = (Array.isArray(cd.songlist) ? cd.songlist : []).map((row) => mapSong(row)).filter(Boolean);
+      const total = Number(cd.total_song_num || tracks.length);
+      return {
+        playlist: {
+          playlistId: id,
+          title: String(cd.dissname || 'QQ 音乐歌单').trim(),
+          subtitle: `${total} 首歌曲`,
+          description: String(cd.desc || '').replace(/<[^>]+>/g, '').trim().slice(0, 500),
+          curator: String(cd.nickname || 'QQ 音乐'),
+          trackCount: total,
+          artworkUrl: httpsUrl(cd.logo),
         },
-        comm: { uin: 0, format: 'json', ct: 20, cv: 1859 },
+        tracks,
       };
-      const data = await fetchJson(net, 'https://u.y.qq.com/cgi-bin/musicu.fcg', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+    });
+
+    async function fetchPlaylistPage(id, offset, limit) {
+      const numericId = Number(id);
+      if (!Number.isSafeInteger(numericId) || numericId <= 0) throw new Error('QQ 音乐歌单 ID 无效');
+      const response = await fetchJson(net, 'https://u.y.qq.com/cgi-bin/musicu.fcg', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          comm: { ct: 24, cv: 0 },
+          playlist: {
+            module: 'music.srfDissInfo.aiDissInfo', method: 'uniform_get_Dissinfo',
+            param: {
+              disstid: numericId, enc_host_uin: '', tag: 1, userinfo: 1,
+              song_begin: offset, song_num: limit, onlysonglist: 0,
+            },
+          },
+        }),
       });
-      const detail = data && data.toplist && data.toplist.data ? data.toplist.data : {};
+      const result = response.playlist;
+      const data = result?.data;
+      const meta = data?.dirinfo;
+      const rows = data?.songlist;
+      if (Number(result?.code) !== 0 || Number(data?.code ?? 0) !== 0 || !meta?.title || !Array.isArray(rows)
+        || (meta.id != null && String(meta.id) !== id)) throw new Error('QQ 音乐歌单曲目暂不可用');
+      const items = rows.map((row) => mapSong(row, true)).filter(Boolean);
+      const total = Number(data.total_song_num ?? meta.songnum ?? items.length);
+      const next = offset + rows.length;
+      return {
+        playlist: {
+          playlistId: id, title: String(meta.title).trim(), subtitle: `${total} 首歌曲`,
+          description: String(meta.desc || '').replace(/<[^>]+>/g, '').trim().slice(0, 500),
+          curator: String(meta.host_nick || 'QQ 音乐'), trackCount: total,
+          artworkUrl: httpsUrl(meta.picurl) || httpsUrl(meta.picurl2),
+        },
+        items,
+        nextCursor: rows.length > 0 && next < total ? String(next) : null,
+      };
+    }
+
+    async function fetchPlaylistCategories() {
+      const data = await musicu({
+        tags: { module: 'playlist.PlaylistAllCategoriesServer', method: 'get_all_categories', param: { qq: '' } },
+      });
+      const groups = data.tags?.data?.v_group;
+      if (Number(data.tags?.code) !== 0 || !Array.isArray(groups)) throw new Error('QQ 音乐歌单分类暂不可用');
+      return groups.flatMap((group) => (group.v_item || []).filter((row) => row?.id != null && row.name).map((row) => ({
+        id: String(row.id), name: row.name, group: group.group_name, hot: group.group_name === '热门',
+      })));
+    }
+
+    async function fetchCategoryPlaylists(categoryId, limit, page) {
+      if (!/^\d+$/.test(categoryId)) throw new Error('QQ 音乐歌单分类无效');
+      const id = Number(categoryId);
+      const data = await musicu({
+        comm: { cv: 1602, ct: 20 },
+        playlist: {
+          module: 'playlist.PlayListCategoryServer',
+          method: 'get_category_content',
+          param: { titleid: id, caller: '0', category_id: id, size: limit, page, use_page: 1 },
+        },
+      });
+      const content = data.playlist?.data?.content;
+      const rows = content?.v_item;
+      if (Number(data.playlist?.code) !== 0 || !Array.isArray(rows)) throw new Error('QQ 音乐分类歌单暂不可用');
+      return {
+        items: rows.flatMap(({ basic }) => basic?.tid && basic.title ? [{
+          playlistId: String(basic.tid), title: String(basic.title).trim(),
+          description: String(basic.desc || '').trim().slice(0, 500),
+          artworkUrl: httpsUrl(basic.cover?.medium_url) || httpsUrl(basic.cover?.default_url),
+          trackCount: Number(basic.song_cnt || 0),
+        }] : []),
+        nextCursor: rows.length > 0 && (page + 1) * limit < Number(content.total_cnt) ? String(page + 1) : null,
+      };
+    }
+
+    const loadChartPeriods = memo(async () => {
+      const res = await net.request('api', {
+        url: 'https://c.y.qq.com/node/pc/wk_v15/top.html', method: 'GET', headers: HEADERS,
+      });
+      const periods = new Map();
+      for (const [, id, date] of res.body.matchAll(/data-tid="[^"]*\/(\d+)"[^>]*data-date="([^"]+)"/g)) periods.set(id, date);
+      return periods;
+    }, 1);
+
+    async function fetchToplistDetail(topId, songLimit, offset) {
+      const load = async (period) => {
+        const response = await fetchJson(net, 'https://u.y.qq.com/cgi-bin/musicu.fcg', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            toplist: {
+              module: 'musicToplist.ToplistInfoServer', method: 'GetDetail',
+              param: { topid: Number(topId), num: songLimit, offset, ...(period ? { period } : {}) },
+            },
+            comm: { uin: 0, format: 'json', ct: 20, cv: 1859 },
+          }),
+        });
+        const result = response.toplist;
+        return Number(result?.code) === 0 && Array.isArray(result.data?.songInfoList) ? result.data : undefined;
+      };
+      let detail = await load();
+      if (!detail) {
+        const period = (await loadChartPeriods()).get(String(topId));
+        if (period) detail = await load(period);
+      }
+      if (!detail) throw new Error('QQ 音乐榜单曲目暂不可用');
       const info = detail.data || {};
-      const songList = Array.isArray(detail.songInfoList) ? detail.songInfoList : [];
+      const songList = detail.songInfoList;
       const tracks = songList.map((s) => mapSong(s, true)).filter(Boolean);
       const playlist = {
         playlistId: `chart-${topId}`,
-        title: String(info.title || fallbackTitle || `QQ 音乐榜单 #${topId}`).trim(),
+        title: String(info.title || `QQ 音乐榜单 #${topId}`).trim(),
         subtitle: info.updateTips || `${tracks.length} 首上榜`,
         description: typeof info.intro === 'string' ? info.intro.trim().slice(0, 500) : '',
         curator: 'QQ 音乐巅峰榜',
         trackCount: Number(info.totalNum || tracks.length),
-        artworkUrl: httpsUrl(info.frontPicUrl || fallbackCover) || (tracks[0] && tracks[0].artworkUrl),
+        artworkUrl: httpsUrl(info.frontPicUrl) || tracks[0]?.artworkUrl,
       };
-      return { playlist, tracks };
+      const next = offset + songList.length;
+      return { playlist, items: tracks, nextCursor: songList.length > 0 && next < playlist.trackCount ? String(next) : null };
     }
 
-    async function fetchHotPlaylists(limit) {
-      const ein = Math.max(0, limit - 1);
+    async function fetchHotPlaylists(limit, offset = 0) {
+      const end = offset + limit - 1;
       const data = await fetchJson(
         net,
-        `https://c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg?${COMMON_QS}&categoryId=10000000&sortId=5&sin=0&ein=${ein}`
+        `https://c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg?${COMMON_QS}&categoryId=10000000&sortId=5&sin=${offset}&ein=${end}`
       );
-      const list = data && data.data && Array.isArray(data.data.list) ? data.data.list : [];
-      return list
+      const list = data.data?.list;
+      if (!Array.isArray(list)) throw new Error('QQ 音乐推荐歌单暂不可用');
+      const items = list
         .map((item) => {
           const pid = String(item.dissid || '').trim();
           if (!pid) return null;
@@ -168,7 +260,22 @@ module.exports = definePlugin({
           };
         })
         .filter(Boolean);
+      return { items, nextCursor: list.length > 0 && end + 1 < Number(data.data.sum) ? String(end + 1) : null };
     }
+
+    const loadCategories = memo(fetchPlaylistCategories, 1, 10 * 60_000);
+    const loadRanks = memo(async () => {
+      const data = await fetchJson(net,
+        `https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg?${COMMON_QS}&notice=0&uin=0&needNewCode=1&platform=h5`);
+      const rows = data.data?.topList;
+      if (!Array.isArray(rows)) throw new Error('QQ 音乐榜单列表暂不可用');
+      return rows.filter((row) => row?.id && String(row.id) !== '201').map((row) => ({
+        playlistId: `chart-${row.id}`, title: String(row.topTitle || `QQ 榜单 #${row.id}`),
+        curator: 'QQ 音乐', artworkUrl: httpsUrl(row.picUrl),
+        previewTracks: (Array.isArray(row.songList) ? row.songList : []).slice(0, 4).flatMap((song) =>
+          song?.songname ? [{ title: song.songname, artistText: song.singername }] : []),
+      }));
+    }, 1);
 
     catalog.register('tx', {
       async search({ query, cursor, limit }) {
@@ -190,93 +297,60 @@ module.exports = definePlugin({
         };
       },
 
-      async discover({ section, limit }) {
-        const count = Math.min(Math.max(8, limit || 16), 24);
-        if (section === 'playlists') {
-          const playlists = await fetchHotPlaylists(count);
-          return { items: playlists, nextCursor: null };
+      async home({ pageId, selection, cursor, limit }) {
+        switch (pageId) {
+          case 'home': return { nodes: [
+            section('ranking', 'QQ 音乐巅峰榜', [feed('chart-preview', '巅峰榜')], 'charts'),
+            group('shortcuts', 'row', [button('playlists', '歌单分类'), button('new', '新歌速递')]),
+            section('recommend', '热门歌单', [feed('featured', '热门歌单')], 'playlists'),
+          ] };
+          case 'featured': return listPage((await fetchHotPlaylists(6)).items, { layout: 'row' });
+          case 'playlists': return { title: 'QQ 音乐歌单', nodes: [
+            feed('playlist-filters', '分类', selection), feed('playlist-results', '歌单', selection),
+          ] };
+          case 'playlist-filters':
+            return { nodes: [choices('playlists', 'QQ 音乐歌单分类', selection, await loadCategories())] };
+          case 'playlist-results': {
+            const offset = readOffset(cursor);
+            const result = selection ? await fetchCategoryPlaylists(selection, pageSize(limit), offset)
+              : await fetchHotPlaylists(pageSize(limit), offset);
+            return listPage(result.items, { nextCursor: result.nextCursor, empty: '当前分类暂无歌单' });
+          }
+          case 'charts':
+          case 'chart-preview': {
+            const preview = pageId === 'chart-preview';
+            const result = slice(await loadRanks(), readOffset(cursor), preview ? 3 : pageSize(limit, 12));
+            return { title: preview ? undefined : 'QQ 音乐巅峰榜',
+              ...listPage(result.items, { style: 'preview', columns: 3, nextCursor: preview ? null : result.nextCursor }) };
+          }
+          case 'new': {
+            const result = await fetchToplistDetail(27, pageSize(limit), readOffset(cursor));
+            return { title: '新歌速递', ...listPage(result.items, { type: 'track', layout: 'stack', nextCursor: result.nextCursor }) };
+          }
+          default: throw new Error('QQ 音乐页面不存在');
         }
-
-        if (section === 'ranks') {
-          const listData = await fetchJson(
-            net,
-            `https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg?${COMMON_QS}&notice=0&uin=0&needNewCode=1&platform=h5`
-          );
-          const rawCharts = (
-            listData && listData.data && Array.isArray(listData.data.topList)
-              ? listData.data.topList
-              : []
-          )
-            .filter((c) => String(c.id) !== '201')
-            .slice(0, 6);
-          const ranks = await Promise.all(
-            rawCharts.map(async (c) => {
-              try {
-                const { playlist, tracks } = await fetchToplistDetail(c.id, c.topTitle, c.picUrl);
-                return { ...playlist, previewTracks: tracks.slice(0, 5) };
-              } catch {
-                return {
-                  playlistId: `chart-${c.id}`,
-                  title: String(c.topTitle || `QQ 榜单 #${c.id}`),
-                  subtitle: 'QQ 音乐巅峰榜',
-                  curator: 'QQ 音乐',
-                  trackCount: 0,
-                  artworkUrl: httpsUrl(c.picUrl),
-                  previewTracks: [],
-                };
-              }
-            })
-          );
-          return { items: ranks, nextCursor: null };
-        }
-
-        const [playlists, newSongsRes] = await Promise.all([
-          fetchHotPlaylists(12).catch(() => []),
-          fetchToplistDetail(27, 'QQ 音乐新歌榜').catch(() => ({ tracks: [] })),
-        ]);
-        return {
-          items: [...playlists, ...(newSongsRes.tracks || []).slice(0, 12)],
-          nextCursor: null,
-        };
       },
 
       async getPlaylist({ playlistId, cursor, limit }) {
-        let playlist;
-        let tracks = [];
         const pidStr = String(playlistId);
+        const size = pageSize(limit, 50);
         if (pidStr.startsWith('chart-')) {
-          const res = await fetchToplistDetail(pidStr.slice(6));
-          playlist = res.playlist;
-          tracks = res.tracks;
-        } else {
-          const data = await fetchJson(
-            net,
-            `https://c.y.qq.com/v8/fcg-bin/fcg_v8_playlist_cp.fcg?${COMMON_QS}&id=${encodeURIComponent(pidStr)}&newsong=1`
-          );
-          const cdlist = (data && data.data && data.data.cdlist) || (data && data.cdlist) || [];
-          const cd = Array.isArray(cdlist) ? cdlist[0] : null;
-          if (!cd) throw new Error('未找到对应的 QQ 音乐歌单');
-          tracks = (Array.isArray(cd.songlist) ? cd.songlist : [])
-            .map((row) => mapSong(row))
-            .filter(Boolean);
-          playlist = {
-            playlistId: pidStr,
-            title: String(cd.dissname || 'QQ 音乐歌单').trim(),
-            subtitle: `${tracks.length} 首歌曲`,
-            description: String(cd.desc || '').replace(/<[^>]+>/g, '').trim().slice(0, 500),
-            curator: String(cd.nickname || 'QQ 音乐'),
-            trackCount: Number(cd.total_song_num || tracks.length),
-            artworkUrl: httpsUrl(cd.logo),
-          };
+          return await fetchToplistDetail(pidStr.slice(6), size, readOffset(cursor));
         }
 
-        const offset = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
-        const size = Math.min(Math.max(1, limit || 50), 100);
-        const slice = tracks.slice(offset, offset + size);
+        const legacy = cursor?.startsWith('legacy-');
+        if (!legacy) {
+          try {
+            return await fetchPlaylistPage(pidStr, readOffset(cursor), size);
+          } catch (error) {
+            if (cursor) throw error;
+          }
+        }
+        const { playlist, tracks } = await loadLegacyPlaylist(pidStr);
+        const result = slice(tracks, readOffset(legacy ? cursor.slice(7) : null), size);
         return {
-          playlist,
-          items: slice,
-          nextCursor: offset + slice.length < tracks.length ? String(offset + slice.length) : null,
+          playlist, items: result.items,
+          nextCursor: result.nextCursor === null ? null : `legacy-${result.nextCursor}`,
         };
       },
     });
