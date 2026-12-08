@@ -265,6 +265,7 @@ module.exports = definePlugin({
     }
 
     const loadCategories = memo(fetchPlaylistCategories, 1, 10 * 60_000);
+    const loadHomePlaylists = memo(async () => (await fetchHotPlaylists(7)).items, 1);
     const loadRanks = memo(async () => {
       const data = await fetchJson(net,
         `https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg?${COMMON_QS}&notice=0&uin=0&needNewCode=1&platform=h5`);
@@ -311,11 +312,23 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
-            section('ranking', 'QQ 音乐巅峰榜', [feed('chart-preview', '巅峰榜')], 'charts'),
-            group('shortcuts', 'row', [button('playlists', '歌单分类'), button('new', '新歌速递')]),
-            section('recommend', '热门歌单', [feed('featured', '热门歌单')], 'playlists'),
+            feed('editorial', '精选推荐'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
-          case 'featured': return listPage((await fetchHotPlaylists(6)).items, { layout: 'row' });
+          case 'editorial': {
+            const items = await loadHomePlaylists();
+            return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
+          }
+          case 'featured': {
+            const items = await loadHomePlaylists();
+            const rest = items.slice(3, 7);
+            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+          }
+          case 'new-preview': {
+            const result = await fetchToplistDetail(27, 8, 0);
+            return listPage(result.items.slice(0, 8), { type: 'track', layout: 'grid', columns: 2, style: 'row' });
+          }
           case 'playlists': return { title: 'QQ 音乐歌单', nodes: [
             feed('playlist-filters', '分类', selection), feed('playlist-results', '歌单', selection),
           ] };
@@ -327,12 +340,10 @@ module.exports = definePlugin({
               : await fetchHotPlaylists(pageSize(limit), offset);
             return listPage(result.items, { nextCursor: result.nextCursor, empty: '当前分类暂无歌单' });
           }
-          case 'charts':
-          case 'chart-preview': {
-            const preview = pageId === 'chart-preview';
-            const result = slice(await loadRanks(), readOffset(cursor), preview ? 3 : pageSize(limit, 12));
-            return { title: preview ? undefined : 'QQ 音乐巅峰榜',
-              ...listPage(result.items, { style: 'preview', columns: 3, nextCursor: preview ? null : result.nextCursor }) };
+          case 'charts': {
+            const result = slice(await loadRanks(), readOffset(cursor), pageSize(limit, 12));
+            return { title: 'QQ 音乐巅峰榜',
+              ...listPage(result.items, { style: 'preview', columns: 2, nextCursor: result.nextCursor }) };
           }
           case 'new': {
             const result = await fetchToplistDetail(27, pageSize(limit), readOffset(cursor));

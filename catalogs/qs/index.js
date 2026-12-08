@@ -280,11 +280,19 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
-            group('shortcuts', 'row', [button('playlists', '按风格找歌单'), button('charts', '汽水榜单')]),
-            section('playlists', '汽水精选', [feed('featured', '精选歌单')], 'playlists'),
-            section('new-music', '汽水新歌', [feed('new-preview', '新歌')], 'new', '按曲风浏览'),
+            feed('editorial', '精选推荐'),
+            section('playlists', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
-          case 'featured': return listPage((await loadDiscoverPlaylists()).slice(0, 8), { layout: 'row', style: 'feature' });
+          case 'editorial': {
+            const items = await loadDiscoverPlaylists();
+            return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
+          }
+          case 'featured': {
+            const items = await loadDiscoverPlaylists();
+            const rest = items.slice(3, 7);
+            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+          }
           case 'new':
           case 'new-preview': {
             const preview = pageId === 'new-preview';
@@ -294,7 +302,7 @@ module.exports = definePlugin({
             const filtered = selected ? tracks.filter((track) => track.genres?.includes(selected)) : tracks;
             const result = slice(filtered, offset(cursor), preview ? 8 : size(limit));
             const page = listPage(result.items, {
-              type: 'track', layout: preview ? 'row' : 'stack', style: preview ? 'card' : 'row',
+              type: 'track', layout: preview ? 'grid' : 'stack', columns: preview ? 2 : undefined, style: 'row',
               nextCursor: preview ? null : result.nextCursor,
             });
             if (!preview && !cursor && genres.length) {
@@ -325,7 +333,7 @@ module.exports = definePlugin({
                 return { playlistId: `chart-${chart.id}`, title: chart.title, curator: '汽水音乐' };
               }
             }));
-            return listPage(items, { style: 'preview', columns: 3 });
+            return listPage(items, { style: 'preview', columns: 2 });
           }
           default: throw new Error('汽水页面不存在');
         }

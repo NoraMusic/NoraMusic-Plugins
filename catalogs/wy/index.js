@@ -197,6 +197,7 @@ module.exports = definePlugin({
     }
 
     const loadCategories = memo(fetchPlaylistCategories, 1, 10 * 60_000);
+    const loadHomePlaylists = memo(async () => (await fetchPlaylists(7)).items, 1);
     const loadCharts = memo(async () => {
       const data = await fetchJson(net, 'https://music.163.com/api/toplist');
       if (!Array.isArray(data.list)) throw new Error('网易云榜单列表暂不可用');
@@ -250,14 +251,22 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
-            group('shortcuts', 'row', [button('playlists', '网易云歌单'), button('charts', '官方榜单')]),
-            section('recommend', '热门歌单', [feed('featured', '热门歌单')], 'playlists'),
-            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'new'),
+            feed('editorial', '精选推荐'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
-          case 'featured': return listPage((await fetchPlaylists(6)).items, { columns: 6 });
+          case 'editorial': {
+            const items = await loadHomePlaylists();
+            return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
+          }
+          case 'featured': {
+            const items = await loadHomePlaylists();
+            const rest = items.slice(3, 7);
+            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+          }
           case 'new-preview': {
             const { tracks } = await fetchPlaylistDetail('3779629', 8);
-            return listPage(tracks, { type: 'track', layout: 'row', style: 'card' });
+            return listPage(tracks.slice(0, 8), { type: 'track', layout: 'grid', columns: 2, style: 'row' });
           }
           case 'new': {
             const result = await getPlaylist({ playlistId: '3779629', cursor, limit: pageSize(limit) });

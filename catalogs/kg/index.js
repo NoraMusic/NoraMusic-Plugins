@@ -284,21 +284,29 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
-            group('shortcuts', 'row', [button('charts', '酷狗排行榜'), button('playlists', '歌单分类')]),
-            section('new', '新歌速递', [feed('new-preview', '新歌')], 'new'),
-            section('recommend', '酷狗精选歌单', [feed('featured', '精选歌单')], 'playlists'),
+            feed('editorial', '精选推荐'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('new', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
+          case 'editorial': {
+            const items = (await loadRecommendations(1)).items;
+            return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
+          }
+          case 'featured': {
+            const items = (await loadRecommendations(1)).items;
+            const rest = items.slice(3, 7);
+            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+          }
           case 'new':
           case 'new-preview': {
             const preview = pageId === 'new-preview';
             const page = offset(cursor, 1);
             const data = await fetchRankSongs(NEW_RANK_ID, page, preview ? 8 : size(limit));
             return { title: preview ? undefined : '新歌速递', ...listPage(data.tracks, {
-              type: 'track', layout: preview ? 'row' : 'stack', style: preview ? 'card' : 'row',
+              type: 'track', layout: preview ? 'grid' : 'stack', columns: preview ? 2 : undefined, style: 'row',
               nextCursor: !preview && data.hasMore ? String(page + 1) : null,
             }) };
           }
-          case 'featured': return listPage((await loadRecommendations(1)).items.slice(0, 8), { layout: 'row', style: 'feature' });
           case 'playlists': return { title: '酷狗歌单', nodes: [
             feed('playlist-filters', '分类', selection),
             feed('playlist-results', '歌单', selection),
@@ -315,7 +323,7 @@ module.exports = definePlugin({
             const result = slice(defs, offset(cursor), size(limit, 18));
             return { title: '酷狗排行榜', ...listPage(result.items.map((rank) => ({
               ...mapRank(rank), previewTracks: rank.previewTracks?.slice(0, 4) ?? [],
-            })), { style: 'preview', columns: 3, nextCursor: result.nextCursor }) };
+            })), { style: 'preview', columns: 2, nextCursor: result.nextCursor }) };
           }
           default: throw new Error('酷狗页面不存在');
         }

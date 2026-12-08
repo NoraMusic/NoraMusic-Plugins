@@ -11,6 +11,17 @@ const sections = ['recommend', 'ranks', 'playlists'];
 const qualities = ['flac24bit', 'flac', '320k', '128k'];
 const lxPlatforms = ['kw', 'kg', 'tx', 'wy', 'mg', 'qs'];
 const kinds = ['catalog', 'source'];
+const iconMimes = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+};
+const dataIconPattern = /^data:image\/(svg\+xml|png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/;
+const unsafeSvgPattern = /<\s*script\b|javascript:|on[a-z]+\s*=/i;
+const MAX_ICON_BYTES = 128 * 1024;
+const MAX_INLINE_ICON = 24 * 1024;
 const fingerprint = /^[0-9a-f]{64}$/;
 export const MAX_REGISTRY_BYTES = 512 * 1024;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -32,10 +43,15 @@ export async function readSource(folder) {
   const helpers = await Promise.all(['home', 'lyrics'].filter((name) => markers.includes(`// @nora-sdk-${name}`))
     .map((name) => readFile(new URL(`../sdk/${name}.js`, import.meta.url), 'utf8')));
   const source = [...helpers, entry].join('\n');
-  return { manifest, source };
+  let iconBytes;
+  if (manifest.icon && iconMimeForPath(manifest.icon)) {
+    iconBytes = await readInput(root, manifest.icon, MAX_ICON_BYTES);
+    validateIconBytes(manifest.icon, iconBytes);
+  }
+  return { manifest, source, ...(iconBytes ? { iconBytes } : {}) };
 }
 
-export function pack({ manifest, source }, privateKey) {
+export function pack({ manifest, source, iconBytes }, privateKey) {
   validateManifest(manifest);
   const script = Buffer.from(source, 'utf8');
   const metadata = Buffer.from(json(manifest));
@@ -45,7 +61,21 @@ export function pack({ manifest, source }, privateKey) {
   const files = [
     [manifest.entry, script],
     ['manifest.json', metadata],
-  ].sort(byPath);
+  ];
+  let iconUrl;
+  if (manifest.icon) {
+    const mime = iconMimeForPath(manifest.icon);
+    if (mime) {
+      if (!iconBytes?.length) throw new Error(`Missing icon file: ${manifest.icon}`);
+      validateIconBytes(manifest.icon, iconBytes);
+      files.push([manifest.icon, Buffer.from(iconBytes)]);
+      const encoded = `data:${mime};base64,${Buffer.from(iconBytes).toString('base64')}`;
+      if (encoded.length <= MAX_INLINE_ICON) iconUrl = encoded;
+    } else {
+      iconUrl = manifest.icon;
+    }
+  }
+  files.sort(byPath);
   let keyId;
   if (privateKey) {
     ({ keyId } = publicIdentity(privateKey));
@@ -62,6 +92,7 @@ export function pack({ manifest, source }, privateKey) {
     sizeBytes: bytes.length,
     keyId,
     manifest,
+    ...(iconUrl ? { icon: iconUrl } : {}),
   };
 }
 
@@ -120,6 +151,14 @@ export function verifyReleaseArtifact(bytes, entry, publishers) {
   const source = files.get(manifest.entry);
   if (!source?.length || source.length > 4 * 1024 * 1024) throw new Error(`Invalid package entry script: ${label}`);
   utf8.decode(source);
+  const iconMime = manifest.icon ? iconMimeForPath(manifest.icon) : undefined;
+  const expectedFiles = iconMime ? 4 : 3;
+  if (files.size !== expectedFiles) throw new Error(`Unexpected file count in release archive: ${label}`);
+  if (iconMime) {
+    const iconBytes = files.get(manifest.icon);
+    if (!iconBytes?.length) throw new Error(`Missing package icon file: ${label}`);
+    validateIconBytes(manifest.icon, iconBytes);
+  }
   for (const field of ['id', 'publisherId', 'version', 'minAppVersion', 'apiVersion', 'kind', 'name', 'description']) {
     if ((manifest[field] ?? '') !== (entry[field] ?? '')) throw new Error(`Package ${field} does not match the registry: ${label}`);
   }
@@ -143,7 +182,7 @@ export function registryEntry(artifact, baseUrl) {
   return {
     id, publisherId, keyId: artifact.keyId, version, minAppVersion, apiVersion,
     url: new URL(artifact.fileName, base).href, sha256: artifact.sha256, sizeBytes: artifact.sizeBytes,
-    name, description: description ?? '', kind,
+    name, ...(artifact.icon ? { icon: artifact.icon } : {}), description: description ?? '', kind,
   };
 }
 
@@ -193,7 +232,8 @@ function validateManifest(value) {
     || value.description !== undefined && (typeof value.description !== 'string' || value.description.length > 1000)
     || !stable(value.version) || !stable(value.minAppVersion)
     || !Number.isSafeInteger(value.storageSchemaVersion) || value.storageSchemaVersion < 0
-    || !validPath(value.entry) || !value.entry.endsWith('.js')) {
+    || !validPath(value.entry) || !value.entry.endsWith('.js')
+    || value.icon !== undefined && !isSafeIconRef(value.icon)) {
     throw new Error('Invalid .nmp v1 manifest');
   }
   if (value.kind === 'catalog' && (!list(value.providers, 16, (provider) => provider && packageId(provider.key)
@@ -292,13 +332,53 @@ function readPackedFiles(bytes) {
     const start = offset + 30 + nameLength + bytes.readUInt16LE(offset + 28);
     const end = start + bytes.readUInt32LE(offset + 18);
     const path = bytes.toString('ascii', offset + 30, offset + 30 + nameLength);
-    if (files.size === 3 || end > bytes.length || files.has(path)) throw new Error('Invalid release .nmp archive');
+    if (files.size === 4 || end > bytes.length || files.has(path)) throw new Error('Invalid release .nmp archive');
     files.set(path, bytes.subarray(start, end));
     offset = end;
   }
   const sorted = [...files].sort(byPath);
-  if (files.size !== 3 || !zip(sorted).equals(bytes)) throw new Error('Expected a signed archive from the NoraMusic pack tool');
+  if (files.size < 3 || files.size > 4 || !zip(sorted).equals(bytes)) throw new Error('Expected a signed archive from the NoraMusic pack tool');
   return new Map(sorted);
+}
+
+function iconMimeForPath(path) {
+  if (!validPath(path)) return undefined;
+  const lower = path.toLowerCase();
+  for (const [ext, mime] of Object.entries(iconMimes)) {
+    if (lower.endsWith(ext)) return mime;
+  }
+  return undefined;
+}
+
+function isSafeSvg(svg) {
+  return svg.includes('<svg') && !unsafeSvgPattern.test(svg);
+}
+
+function isSafeIconRef(value) {
+  if (typeof value !== 'string' || !value || value !== value.trim()) return false;
+  if (iconMimeForPath(value)) return true;
+  if (value.startsWith('data:image/')) {
+    if (value.length > MAX_INLINE_ICON || !dataIconPattern.test(value)) return false;
+    if (value.startsWith('data:image/svg+xml;base64,')) {
+      const decoded = Buffer.from(value.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8');
+      return isSafeSvg(decoded);
+    }
+    return true;
+  }
+  if (value.length <= 1024 && value.startsWith('https://')) {
+    try { return publicHttps(new URL(value)); } catch { return false; }
+  }
+  return false;
+}
+
+function validateIconBytes(path, bytes) {
+  const mime = iconMimeForPath(path);
+  if (!mime || !bytes?.length || bytes.length > MAX_ICON_BYTES) {
+    throw new Error(`Invalid plugin icon file: ${path}`);
+  }
+  if (mime === 'image/svg+xml' && !isSafeSvg(utf8.decode(bytes))) {
+    throw new Error(`Unsafe SVG plugin icon: ${path}`);
+  }
 }
 
 // Small ZIP writer for the fixed set of known files. STORE and a fixed date keep bytes stable.

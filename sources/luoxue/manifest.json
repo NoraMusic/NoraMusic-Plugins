@@ -4,6 +4,7 @@
   "id": "com.noramusic.source.luoxue",
   "publisherId": "com.noramusic.examples",
   "name": "洛雪音源",
+  "icon": "icon.svg",
   "description": "导入并管理洛雪自定义音源。支持本地 .js 文件和 HTTPS 链接。插件不附带任何音源。",
   "version": "1.1.0",
   "minAppVersion": "0.1.1",

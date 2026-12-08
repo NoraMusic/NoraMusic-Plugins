@@ -228,6 +228,7 @@ module.exports = definePlugin({
     }
 
     const loadCategories = memo(fetchPlaylistCategories, 1, 10 * 60_000);
+    const loadHomePlaylists = memo(async () => (await fetchRecommendPlaylists(7)).items, 1);
     const loadRanks = memo(async () => {
       const root = await fetchJson(net, 'https://qukudata.kuwo.cn/q.k?op=query&cont=tree&node=2&pn=0&rn=1000&fmt=json&level=2');
       const ranks = new Map();
@@ -280,21 +281,29 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
-            group('shortcuts', 'row', [button('charts', '酷我排行榜'), button('playlists', '歌单分类')]),
-            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'new'),
-            section('recommend', '酷我推荐歌单', [feed('featured', '推荐歌单')], 'playlists'),
+            feed('editorial', '精选推荐'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
+          case 'editorial': {
+            const items = await loadHomePlaylists();
+            return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
+          }
+          case 'featured': {
+            const items = await loadHomePlaylists();
+            const rest = items.slice(3, 7);
+            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+          }
           case 'new':
           case 'new-preview': {
             const preview = pageId === 'new-preview';
             const page = offset(cursor);
             const data = await fetchBangDetail('17', '酷我新歌榜', page, preview ? 8 : size(limit));
             return { title: preview ? undefined : '新歌速递', ...listPage(data.tracks, {
-              type: 'track', layout: preview ? 'row' : 'stack', style: preview ? 'card' : 'row',
+              type: 'track', layout: preview ? 'grid' : 'stack', columns: preview ? 2 : undefined, style: 'row',
               nextCursor: !preview && data.hasMore ? String(page + 1) : null,
             }) };
           }
-          case 'featured': return listPage((await fetchRecommendPlaylists(6)).items, { layout: 'row' });
           case 'playlists': return { title: '酷我歌单', nodes: [
             feed('playlist-filters', '分类', selection),
             feed('playlist-results', '歌单', selection),

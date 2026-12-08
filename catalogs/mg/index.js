@@ -330,19 +330,27 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
-            section('recommend', '咪咕精选歌单', [feed('featured', '精选歌单')], 'playlists'),
-            group('shortcuts', 'row', [button('charts', '咪咕音乐榜'), button('new', '尖叫新歌榜')]),
-            section('new-music', '尖叫新歌', [feed('new-preview', '新歌')], 'new'),
+            feed('editorial', '精选推荐'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
-          case 'featured':
-            return listPage((await loadRecommendations()).slice(0, 6), { columns: 6 });
+          case 'editorial': {
+            const items = await loadRecommendations();
+            return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
+          }
+          case 'featured': {
+            const items = await loadRecommendations();
+            const rest = items.slice(3, 7);
+            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+          }
           case 'new':
           case 'new-preview': {
             const preview = pageId === 'new-preview';
             const { tracks } = await fetchRankDetail('27553319', '咪咕尖叫新歌榜');
             const result = slice(tracks, offset(cursor), preview ? 8 : size(limit));
             return { title: preview ? undefined : '咪咕尖叫新歌榜', ...listPage(result.items, {
-              type: 'track', style: 'row', layout: 'stack', nextCursor: preview ? null : result.nextCursor,
+              type: 'track', layout: preview ? 'grid' : 'stack', columns: preview ? 2 : undefined, style: 'row',
+              nextCursor: preview ? null : result.nextCursor,
             }) };
           }
           case 'playlists': return { title: '咪咕歌单', nodes: [

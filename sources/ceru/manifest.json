@@ -4,6 +4,7 @@
   "id": "com.noramusic.source.ceru",
   "publisherId": "com.noramusic.examples",
   "name": "澜音音源",
+  "icon": "icon.svg",
   "description": "使用澜音 v3 music.resolve@1 协议播放 NoraMusic 示例曲目。",
   "version": "1.0.0",
   "minAppVersion": "0.1.0",
