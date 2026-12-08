@@ -16,6 +16,20 @@
       "kind": "catalog"
     },
     {
+      "id": "com.noramusic.catalog.kg",
+      "publisherId": "com.noramusic",
+      "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
+      "version": "1.0.4",
+      "minAppVersion": "0.1.5",
+      "apiVersion": 1,
+      "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/a633c50e9f1fa33cf36f3412fa0a01214ec141e1/packages/com.noramusic.catalog.kg-1.0.4.nmp",
+      "sha256": "e46aa489317e69963c088462b0dfc6c99fc6937b73a830b83dac0e3bd12c8486",
+      "sizeBytes": 24513,
+      "name": "酷狗音乐曲库",
+      "description": "接入酷狗音乐主页精选、飙升与 TOP500 榜单、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+      "kind": "catalog"
+    },
+    {
       "id": "com.noramusic.catalog.kw",
       "publisherId": "com.noramusic",
       "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
@@ -25,6 +39,20 @@
       "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/b350d48049e9b91e4e99b626afb50c2779c8b4fc/packages/com.noramusic.catalog.kw-1.0.3.nmp",
       "sha256": "6869dfd3f77d7ec9ba62c53ee5fc9139b9fe2fa2bcd0adbf6a9f56f628756c30",
       "sizeBytes": 20174,
+      "name": "酷我音乐曲库",
+      "description": "接入酷我音乐主页推荐、官方飙升与热歌榜、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+      "kind": "catalog"
+    },
+    {
+      "id": "com.noramusic.catalog.kw",
+      "publisherId": "com.noramusic",
+      "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
+      "version": "1.0.4",
+      "minAppVersion": "0.1.5",
+      "apiVersion": 1,
+      "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/a633c50e9f1fa33cf36f3412fa0a01214ec141e1/packages/com.noramusic.catalog.kw-1.0.4.nmp",
+      "sha256": "11160ca5c7d277d3b68f5059f0232ba5a9fe1b66b51e119107f30dd8767a3ab8",
+      "sizeBytes": 23913,
       "name": "酷我音乐曲库",
       "description": "接入酷我音乐主页推荐、官方飙升与热歌榜、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
       "kind": "catalog"
@@ -44,6 +72,20 @@
       "kind": "catalog"
     },
     {
+      "id": "com.noramusic.catalog.mg",
+      "publisherId": "com.noramusic",
+      "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
+      "version": "1.0.4",
+      "minAppVersion": "0.1.5",
+      "apiVersion": 1,
+      "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/a633c50e9f1fa33cf36f3412fa0a01214ec141e1/packages/com.noramusic.catalog.mg-1.0.4.nmp",
+      "sha256": "a0ede888c49193d03614951926398e8558f07040ef209b5e445b0c35363a40b9",
+      "sizeBytes": 24593,
+      "name": "咪咕音乐曲库",
+      "description": "接入咪咕音乐主页推荐、尖叫新歌与热歌榜、精选歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+      "kind": "catalog"
+    },
+    {
       "id": "com.noramusic.catalog.qs",
       "publisherId": "com.noramusic",
       "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
@@ -53,6 +95,20 @@
       "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/b350d48049e9b91e4e99b626afb50c2779c8b4fc/packages/com.noramusic.catalog.qs-1.0.3.nmp",
       "sha256": "5d0a43f84dada2858a4ac98544077d5fc58a21515a98d1364e843d5e0710db25",
       "sizeBytes": 21102,
+      "name": "汽水音乐曲库",
+      "description": "接入汽水音乐主页推荐、热歌与新歌榜单、精选歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+      "kind": "catalog"
+    },
+    {
+      "id": "com.noramusic.catalog.qs",
+      "publisherId": "com.noramusic",
+      "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
+      "version": "1.0.4",
+      "minAppVersion": "0.1.5",
+      "apiVersion": 1,
+      "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/a633c50e9f1fa33cf36f3412fa0a01214ec141e1/packages/com.noramusic.catalog.qs-1.0.4.nmp",
+      "sha256": "52605bc59e399a65062551fbb015ffa9799179c25203727bbabae4b7314cafb3",
+      "sizeBytes": 24527,
       "name": "汽水音乐曲库",
       "description": "接入汽水音乐主页推荐、热歌与新歌榜单、精选歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
       "kind": "catalog"
@@ -72,6 +128,20 @@
       "kind": "catalog"
     },
     {
+      "id": "com.noramusic.catalog.tx",
+      "publisherId": "com.noramusic",
+      "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
+      "version": "1.0.4",
+      "minAppVersion": "0.1.5",
+      "apiVersion": 1,
+      "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/a633c50e9f1fa33cf36f3412fa0a01214ec141e1/packages/com.noramusic.catalog.tx-1.0.4.nmp",
+      "sha256": "269b1e1f3c0737c136dba6f9e73ea51d9b12f51e55a72a8c5cd5e511607150ae",
+      "sizeBytes": 24387,
+      "name": "QQ 音乐曲库",
+      "description": "接入 QQ 音乐主页精选、巅峰排行榜、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+      "kind": "catalog"
+    },
+    {
       "id": "com.noramusic.catalog.wy",
       "publisherId": "com.noramusic",
       "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
@@ -81,6 +151,20 @@
       "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/b350d48049e9b91e4e99b626afb50c2779c8b4fc/packages/com.noramusic.catalog.wy-1.0.3.nmp",
       "sha256": "19c72d5b501d175a2b50ecc082f44b83851e4b3372c7ca1a2d3983d6f8103bdc",
       "sizeBytes": 17580,
+      "name": "网易云音乐曲库",
+      "description": "接入网易云音乐主页推荐、官方榜单、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
+      "kind": "catalog"
+    },
+    {
+      "id": "com.noramusic.catalog.wy",
+      "publisherId": "com.noramusic",
+      "keyId": "482b52c73086335e051868b5f8a21006bcfec453bb673ce9c95b9fb4964e5a36",
+      "version": "1.0.4",
+      "minAppVersion": "0.1.5",
+      "apiVersion": 1,
+      "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/a633c50e9f1fa33cf36f3412fa0a01214ec141e1/packages/com.noramusic.catalog.wy-1.0.4.nmp",
+      "sha256": "2681e3b8a1d3c8a36262136b2cfacdd4ccd540ae9cce0a6d2f869ad5990b580e",
+      "sizeBytes": 19874,
       "name": "网易云音乐曲库",
       "description": "接入网易云音乐主页推荐、官方榜单、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
       "kind": "catalog"
