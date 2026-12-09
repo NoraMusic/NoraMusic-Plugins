@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>自定义插件主页示例</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #312e81 100%);
+      color: #f8fafc;
+      min-height: 100vh;
+    }
+    .hero {
+      padding: 24px 26px;
+      border-radius: 20px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(244, 63, 94, 0.24);
+      color: #fda4af;
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    p { margin: 0; font-size: 13px; color: rgba(248, 250, 252, 0.72); }
+    .btn {
+      border: 0;
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #f43f5e;
+      color: #fff;
+    }
+    .btn.ghost {
+      background: rgba(255, 255, 255, 0.12);
+      color: #f8fafc;
+    }
+    .btn:hover { opacity: 0.9; }
+    .list {
+      margin-top: 22px;
+      display: grid;
+      gap: 10px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .row-title { font-size: 14px; font-weight: 600; }
+    .row-sub { font-size: 12px; color: rgba(248, 250, 252, 0.64); margin-top: 2px; }
+    .row-acts { display: inline-flex; gap: 8px; }
+  </style>
+</head>
+<body>
+  <div class="hero">
+    <div>
+      <span class="badge">Custom Web UI · 100% 插件自定义画布</span>
+      <h1>独立风格插件主页示例</h1>
+      <p>这里的 HTML / CSS / JS 完全由插件自行编写，通过 window.nora 桥接调用桌面端的播放、收藏与歌单能力。</p>
+    </div>
+    <button id="toastBtn" class="btn ghost" type="button">测试桌面 Toast</button>
+  </div>
+
+  <div id="tracks" class="list"></div>
+
+  <script>
+    const listEl = document.getElementById('tracks');
+    document.getElementById('toastBtn').addEventListener('click', () => {
+      window.nora.ui.showToast('来自自定义插件页面的消息！');
+    });
+
+    async function load() {
+      const result = await window.nora.catalog.search('Nora', 10);
+      const items = result?.items || [];
+      listEl.innerHTML = '';
+      for (const track of items) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.innerHTML = `
+          <div>
+            <div class="row-title">${track.title}</div>
+            <div class="row-sub">${track.artistText}</div>
+          </div>
+          <div class="row-acts">
+            <button class="btn" data-act="play" type="button">播放</button>
+            <button class="btn ghost" data-act="fav" type="button">收藏</button>
+            <button class="btn ghost" data-act="pl" type="button">加入歌单</button>
+          </div>
+        `;
+        row.querySelector('[data-act="play"]').onclick = () => window.nora.player.playTrack(track.key);
+        row.querySelector('[data-act="fav"]').onclick = () => window.nora.library.setFavorite(track.key, true);
+        row.querySelector('[data-act="pl"]').onclick = () => window.nora.library.addToPlaylist(track.key);
+        listEl.appendChild(row);
+      }
+    }
+    load().catch((err) => {
+      listEl.textContent = '加载失败：' + err.message;
+    });
+  </script>
+</body>
+</html>

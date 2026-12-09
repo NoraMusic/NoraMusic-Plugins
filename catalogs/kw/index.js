@@ -1,6 +1,7 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
-const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-playlistRef
+const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
   'User-Agent': 'NoraMusic/0.1',
@@ -249,6 +250,7 @@ module.exports = definePlugin({
     }, 1);
 
     catalog.register('kw', {
+      resolvePlaylistRef: catalogPlaylistRef.createResolver({ platform: 'kw', net }),
       async getLyrics({ trackId }) {
         if (!/^\d+$/.test(trackId)) return null;
         const res = await net.request('api', {
@@ -281,10 +283,18 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
+            navTabs('home'),
             feed('editorial', '精选推荐'),
-            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '全部分类'),
+            section('hot-charts', '热门排行榜', [feed('charts-preview', '热门排行榜')], 'charts', '查看全部榜单'),
             section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
+          case 'charts-preview': {
+            const ranks = await loadRanks().catch(() => BANG_LIST);
+            return listPage(ranks.slice(0, 3).map(({ id, title, artworks }) => ({
+              playlistId: `chart-${id}`, title, curator: '酷我排行榜', artworkUrl: artworks?.map(httpsUrl).find(Boolean),
+            })), { columns: 3 });
+          }
           case 'editorial': {
             const items = await loadHomePlaylists();
             return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
@@ -305,6 +315,7 @@ module.exports = definePlugin({
             }) };
           }
           case 'playlists': return { title: '酷我歌单', nodes: [
+            navTabs('playlists'),
             feed('playlist-filters', '分类', selection),
             feed('playlist-results', '歌单', selection),
           ] };
@@ -317,9 +328,20 @@ module.exports = definePlugin({
           case 'charts': {
             const ranks = await loadRanks().catch(() => BANG_LIST);
             const result = slice(ranks, offset(cursor), size(limit, 18));
-            return { title: '酷我排行榜', ...listPage(result.items.map(({ id, title, artworks }) => ({
+            const page = listPage(result.items.map(({ id, title, artworks }) => ({
               playlistId: `chart-${id}`, title, curator: '酷我排行榜', artworkUrl: artworks?.map(httpsUrl).find(Boolean),
-            })), { nextCursor: result.nextCursor }) };
+            })), { nextCursor: result.nextCursor });
+            if (!cursor) page.nodes.unshift(navTabs('charts'));
+            return { title: '酷我排行榜', ...page };
+          }
+          case 'roam': return { title: '音乐漫游', nodes: [
+            navTabs('roam'),
+            roamMoods(selection),
+            feed('roam-tracks', '漫游推荐', selection),
+          ] };
+          case 'roam-tracks': {
+            const data = await fetchBangDetail('17', '酷我新歌榜', 0, 30);
+            return listPage(pickRoamTracks(data.tracks, selection, 16), { type: 'track', layout: 'grid', columns: 2, style: 'row', empty: '暂无可漫游曲目' });
           }
           default: throw new Error('酷我页面不存在');
         }

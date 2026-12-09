@@ -1,6 +1,7 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
-const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-playlistRef
+const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
@@ -296,6 +297,7 @@ module.exports = definePlugin({
       fetchJson(net, `https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId=${encodeURIComponent(id)}`));
 
     catalog.register('mg', {
+      resolvePlaylistRef: catalogPlaylistRef.createResolver({ platform: 'mg', net }),
       async getLyrics({ trackId, lyricHints, sourceBindings }) {
         const fromHints = await loadLyrics(net, lyricHints).catch(() => null);
         if (fromHints) return fromHints;
@@ -330,10 +332,18 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
+            navTabs('home'),
             feed('editorial', '精选推荐'),
-            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '全部分类'),
+            section('hot-charts', '热门排行榜', [feed('charts-preview', '热门排行榜')], 'charts', '查看全部榜单'),
             section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
+          case 'charts-preview': {
+            const ranks = await loadRankMenu().catch(() => FALLBACK_RANKS);
+            return listPage(ranks.slice(0, 3).map(({ id, title, cover }) => ({
+              playlistId: `chart-${id}`, title, curator: '咪咕音乐榜', artworkUrl: httpsUrl(cover),
+            })), { columns: 3 });
+          }
           case 'editorial': {
             const items = await loadRecommendations();
             return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
@@ -354,6 +364,7 @@ module.exports = definePlugin({
             }) };
           }
           case 'playlists': return { title: '咪咕歌单', nodes: [
+            navTabs('playlists'),
             feed('playlist-filters', '分类', selection),
             feed('playlist-results', '歌单', selection),
           ] };
@@ -368,9 +379,20 @@ module.exports = definePlugin({
           case 'charts': {
             const ranks = await loadRankMenu().catch(() => FALLBACK_RANKS);
             const result = slice(ranks, offset(cursor), size(limit, 18));
-            return { title: '咪咕音乐榜', ...listPage(result.items.map(({ id, title, cover }) => ({
+            const page = listPage(result.items.map(({ id, title, cover }) => ({
               playlistId: `chart-${id}`, title, curator: '咪咕音乐榜', artworkUrl: httpsUrl(cover),
-            })), { columns: 3, nextCursor: result.nextCursor }) };
+            })), { columns: 3, nextCursor: result.nextCursor });
+            if (!cursor) page.nodes.unshift(navTabs('charts'));
+            return { title: '咪咕音乐榜', ...page };
+          }
+          case 'roam': return { title: '音乐漫游', nodes: [
+            navTabs('roam'),
+            roamMoods(selection),
+            feed('roam-tracks', '漫游推荐', selection),
+          ] };
+          case 'roam-tracks': {
+            const { tracks } = await fetchRankDetail('27553319', '咪咕尖叫新歌榜');
+            return listPage(pickRoamTracks(tracks, selection, 16), { type: 'track', layout: 'grid', columns: 2, style: 'row', empty: '暂无可漫游曲目' });
           }
           default: throw new Error('咪咕页面不存在');
         }

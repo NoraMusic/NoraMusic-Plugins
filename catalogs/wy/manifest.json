@@ -6,7 +6,7 @@
   "name": "网易云音乐曲库",
   "icon": "icon.svg",
   "description": "接入网易云音乐主页推荐、官方榜单、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
-  "version": "1.0.5",
+  "version": "1.0.7",
   "minAppVersion": "0.1.5",
   "kind": "catalog",
   "entry": "index.js",
@@ -15,7 +15,7 @@
     {
       "key": "wy",
       "platforms": ["wy"],
-      "methods": ["search", "home", "getPlaylist", "getLyrics"]
+      "methods": ["search", "home", "getPlaylist", "getLyrics", "resolvePlaylistRef"]
     }
   ],
   "permissions": [
@@ -24,7 +24,9 @@
       "name": "net.https",
       "required": true,
       "origins": [
-        "https://music.163.com"
+        "https://music.163.com",
+        "https://y.music.163.com",
+        "https://163cn.tv"
       ],
       "reason": "获取网易云音乐推荐歌单、排行榜、歌单详情、歌曲搜索结果与歌词"
     },

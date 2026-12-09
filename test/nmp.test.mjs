@@ -19,7 +19,7 @@ test('the six packed catalogs register a plugin home layout without contacting p
     runInNewContext(entry, { module, definePlugin: (value) => value });
     const { providers, minAppVersion } = artifact.manifest;
     assert.equal(minAppVersion, '0.1.5');
-    assert.deepEqual(providers[0].methods, ['search', 'home', 'getPlaylist', 'getLyrics']);
+    assert.deepEqual(providers[0].methods, ['search', 'home', 'getPlaylist', 'getLyrics', 'resolvePlaylistRef']);
     let registered;
     module.exports.setup({
       catalog: { register(key, provider) {

@@ -6,7 +6,7 @@
   "name": "汽水音乐曲库",
   "icon": "icon.svg",
   "description": "接入汽水音乐主页推荐、热歌与新歌榜单、精选歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
-  "version": "1.0.5",
+  "version": "1.0.7",
   "minAppVersion": "0.1.5",
   "kind": "catalog",
   "entry": "index.js",
@@ -15,7 +15,7 @@
     {
       "key": "qs",
       "platforms": ["qs"],
-      "methods": ["search", "home", "getPlaylist", "getLyrics"]
+      "methods": ["search", "home", "getPlaylist", "getLyrics", "resolvePlaylistRef"]
     }
   ],
   "permissions": [
@@ -26,7 +26,9 @@
       "origins": [
         "https://api.qishui.com",
         "https://api-vehicle.volcengine.com",
-        "https://beta-luna.douyin.com"
+        "https://beta-luna.douyin.com",
+        "https://qishui.douyin.com",
+        "https://music.douyin.com"
       ],
       "reason": "获取汽水音乐推荐歌单、官方榜单、歌单详情、歌曲搜索结果与歌词"
     },

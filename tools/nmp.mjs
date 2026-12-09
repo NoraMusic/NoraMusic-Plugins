@@ -6,7 +6,7 @@ import { crc32 } from 'node:zlib';
 const id = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const stableVersion = /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/;
 const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const methods = ['search', 'home', 'discover', 'getPlaylist', 'getLyrics'];
+const methods = ['search', 'home', 'discover', 'getPlaylist', 'getLyrics', 'resolvePlaylistRef'];
 const sections = ['recommend', 'ranks', 'playlists'];
 const qualities = ['flac24bit', 'flac', '320k', '128k'];
 const lxPlatforms = ['kw', 'kg', 'tx', 'wy', 'mg', 'qs'];
@@ -22,6 +22,7 @@ const dataIconPattern = /^data:image\/(svg\+xml|png|webp|jpeg);base64,[A-Za-z0-9
 const unsafeSvgPattern = /<\s*script\b|javascript:|on[a-z]+\s*=/i;
 const MAX_ICON_BYTES = 128 * 1024;
 const MAX_INLINE_ICON = 24 * 1024;
+const MAX_UI_HTML_BYTES = 2 * 1024 * 1024;
 const fingerprint = /^[0-9a-f]{64}$/;
 export const MAX_REGISTRY_BYTES = 512 * 1024;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -39,8 +40,8 @@ export async function readSource(folder) {
   const manifest = JSON.parse(utf8.decode(manifestFile));
   validateManifest(manifest);
   const entry = utf8.decode(await readInput(root, manifest.entry, 4 * 1024 * 1024));
-  const markers = manifest.kind === 'catalog' ? entry.split(/\r?\n/, 2) : [];
-  const helpers = await Promise.all(['home', 'lyrics'].filter((name) => markers.includes(`// @nora-sdk-${name}`))
+  const markers = manifest.kind === 'catalog' ? entry.split(/\r?\n/, 6) : [];
+  const helpers = await Promise.all(['home', 'lyrics', 'playlistRef'].filter((name) => markers.includes(`// @nora-sdk-${name}`))
     .map((name) => readFile(new URL(`../sdk/${name}.js`, import.meta.url), 'utf8')));
   const source = [...helpers, entry].join('\n');
   let iconBytes;
@@ -48,10 +49,15 @@ export async function readSource(folder) {
     iconBytes = await readInput(root, manifest.icon, MAX_ICON_BYTES);
     validateIconBytes(manifest.icon, iconBytes);
   }
-  return { manifest, source, ...(iconBytes ? { iconBytes } : {}) };
+  let uiHtmlBytes;
+  if (manifest.ui?.home && !manifest.ui.home.startsWith('https://')) {
+    uiHtmlBytes = await readInput(root, manifest.ui.home, MAX_UI_HTML_BYTES);
+    utf8.decode(uiHtmlBytes);
+  }
+  return { manifest, source, ...(iconBytes ? { iconBytes } : {}), ...(uiHtmlBytes ? { uiHtmlBytes } : {}) };
 }
 
-export function pack({ manifest, source, iconBytes }, privateKey) {
+export function pack({ manifest, source, iconBytes, uiHtmlBytes }, privateKey) {
   validateManifest(manifest);
   const script = Buffer.from(source, 'utf8');
   const metadata = Buffer.from(json(manifest));
@@ -75,6 +81,10 @@ export function pack({ manifest, source, iconBytes }, privateKey) {
       iconUrl = manifest.icon;
     }
   }
+  if (manifest.ui?.home && !manifest.ui.home.startsWith('https://')) {
+    if (!uiHtmlBytes?.length) throw new Error(`Missing UI HTML file: ${manifest.ui.home}`);
+    files.push([manifest.ui.home, Buffer.from(uiHtmlBytes)]);
+  }
   files.sort(byPath);
   let keyId;
   if (privateKey) {
@@ -82,7 +92,11 @@ export function pack({ manifest, source, iconBytes }, privateKey) {
     files.push(['signature.json', Buffer.from(json({
       alg: 'Ed25519', keyId, signature: sign(null, signaturePayload(files), privateKey).toString('base64'),
     }))]);
-    files.sort(byPath);
+    if (manifest.ui?.home && !manifest.ui.home.startsWith('https://')) {
+    if (!uiHtmlBytes?.length) throw new Error(`Missing UI HTML file: ${manifest.ui.home}`);
+    files.push([manifest.ui.home, Buffer.from(uiHtmlBytes)]);
+  }
+  files.sort(byPath);
   }
   const bytes = zip(files);
   return {
@@ -233,7 +247,8 @@ function validateManifest(value) {
     || !stable(value.version) || !stable(value.minAppVersion)
     || !Number.isSafeInteger(value.storageSchemaVersion) || value.storageSchemaVersion < 0
     || !validPath(value.entry) || !value.entry.endsWith('.js')
-    || value.icon !== undefined && !isSafeIconRef(value.icon)) {
+    || value.icon !== undefined && !isSafeIconRef(value.icon)
+    || value.ui !== undefined && !isSafeUiDeclaration(value.ui)) {
     throw new Error('Invalid .nmp v1 manifest');
   }
   if (value.kind === 'catalog' && (!list(value.providers, 16, (provider) => provider && packageId(provider.key)
@@ -257,6 +272,19 @@ function validateManifest(value) {
   }
   if (value.kind === 'source') validateSourceManifest(value);
   else if (value.source !== undefined) throw new Error('Only source packages declare a resolver');
+}
+
+function isSafeUiDeclaration(value) {
+  if (!value || typeof value !== 'object' || typeof value.home !== 'string') return false;
+  const home = value.home.trim();
+  if (!home || home.length > 2048 || home !== value.home) return false;
+  if (home.startsWith('https://')) {
+    try {
+      const url = new URL(home);
+      return url.protocol === 'https:' && !url.username && !url.password;
+    } catch { return false; }
+  }
+  return validPath(home) && home.endsWith('.html');
 }
 
 function validateSourceManifest({ id, source, permissions = [], providers, storageSchemaVersion }) {

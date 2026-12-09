@@ -1,6 +1,7 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
-const { button, feed, section, group, choices, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-playlistRef
+const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0',
@@ -244,6 +245,7 @@ module.exports = definePlugin({
     });
 
     catalog.register('qs', {
+      resolvePlaylistRef: catalogPlaylistRef.createResolver({ platform: 'qs', net }),
       async getLyrics({ trackId }) {
         if (!/^\d+$/.test(trackId)) return null;
         const res = await net.request('api', {
@@ -280,10 +282,23 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
+            navTabs('home'),
             feed('editorial', '精选推荐'),
-            section('playlists', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('playlists', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '全部分类'),
+            section('hot-charts', '热门排行榜', [feed('charts-preview', '热门排行榜')], 'charts', '查看全部榜单'),
             section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
+          case 'charts-preview': {
+            const items = await Promise.all(QS_CHARTS.slice(0, 3).map(async (chart) => {
+              try {
+                const { playlist, tracks } = await fetchChartDetail(chart.id);
+                return { ...playlist, previewTracks: tracks.slice(0, 3) };
+              } catch {
+                return { playlistId: `chart-${chart.id}`, title: chart.title, curator: '汽水音乐' };
+              }
+            }));
+            return listPage(items, { style: 'preview', columns: 3 });
+          }
           case 'editorial': {
             const items = await loadDiscoverPlaylists();
             return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
@@ -311,6 +326,7 @@ module.exports = definePlugin({
             return { title: preview ? undefined : '汽水新歌', ...page };
           }
           case 'playlists': return { title: '汽水歌单', nodes: [
+            navTabs('playlists'),
             choices('playlists', '汽水歌单分类', selection, PLAYLIST_CATEGORIES),
             feed('playlist-results', '歌单', selection),
           ] };
@@ -320,8 +336,19 @@ module.exports = definePlugin({
           }
           case 'charts': {
             const groups = [...new Set(QS_CHARTS.map((chart) => chart.group))];
-            return { title: '汽水榜单', nodes: groups.map((name, index) =>
-              section(`chart-group-${index}`, name, [feed('chart-previews', '榜单', name)])) };
+            return { title: '汽水榜单', nodes: [
+              navTabs('charts'),
+              ...groups.map((name, index) => section(`chart-group-${index}`, name, [feed('chart-previews', '榜单', name)])),
+            ] };
+          }
+          case 'roam': return { title: '音乐漫游', nodes: [
+            navTabs('roam'),
+            roamMoods(selection),
+            feed('roam-tracks', '漫游推荐', selection),
+          ] };
+          case 'roam-tracks': {
+            const { tracks } = await fetchChartDetail(QS_CHARTS[1].id);
+            return listPage(pickRoamTracks(tracks, selection, 16), { type: 'track', layout: 'grid', columns: 2, style: 'row', empty: '暂无可漫游曲目' });
           }
           case 'chart-previews': {
             const charts = QS_CHARTS.filter(({ group }) => group === selection);

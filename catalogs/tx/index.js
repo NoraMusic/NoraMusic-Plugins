@@ -1,6 +1,7 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
-const { button, feed, section, group, choices, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
+// @nora-sdk-playlistRef
+const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
@@ -280,6 +281,7 @@ module.exports = definePlugin({
     }, 1);
 
     catalog.register('tx', {
+      resolvePlaylistRef: catalogPlaylistRef.createResolver({ platform: 'tx', net }),
       async getLyrics({ trackId }) {
         const query = `${COMMON_QS}&g_tk=5381&loginUin=0&hostUin=0&platform=yqq&songmid=${encodeURIComponent(trackId)}`;
         const result = await fetchJson(net, `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?${query}`);
@@ -312,10 +314,16 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
+            navTabs('home'),
             feed('editorial', '精选推荐'),
-            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '全部分类'),
+            section('hot-charts', '热门排行榜', [feed('charts-preview', '热门排行榜')], 'charts', '查看全部榜单'),
             section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
+          case 'charts-preview': {
+            const ranks = await loadRanks();
+            return listPage(ranks.slice(0, 3), { style: 'preview', columns: 3 });
+          }
           case 'editorial': {
             const items = await loadHomePlaylists();
             return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
@@ -330,6 +338,7 @@ module.exports = definePlugin({
             return listPage(result.items.slice(0, 8), { type: 'track', layout: 'grid', columns: 2, style: 'row' });
           }
           case 'playlists': return { title: 'QQ 音乐歌单', nodes: [
+            navTabs('playlists'),
             feed('playlist-filters', '分类', selection), feed('playlist-results', '歌单', selection),
           ] };
           case 'playlist-filters':
@@ -342,8 +351,18 @@ module.exports = definePlugin({
           }
           case 'charts': {
             const result = slice(await loadRanks(), readOffset(cursor), pageSize(limit, 12));
-            return { title: 'QQ 音乐巅峰榜',
-              ...listPage(result.items, { style: 'preview', columns: 2, nextCursor: result.nextCursor }) };
+            const page = listPage(result.items, { style: 'preview', columns: 2, nextCursor: result.nextCursor });
+            if (!cursor) page.nodes.unshift(navTabs('charts'));
+            return { title: 'QQ 音乐巅峰榜', ...page };
+          }
+          case 'roam': return { title: '音乐漫游', nodes: [
+            navTabs('roam'),
+            roamMoods(selection),
+            feed('roam-tracks', '漫游推荐', selection),
+          ] };
+          case 'roam-tracks': {
+            const result = await fetchToplistDetail(27, 30, 0);
+            return listPage(pickRoamTracks(result.items, selection, 16), { type: 'track', layout: 'grid', columns: 2, style: 'row', empty: '暂无可漫游曲目' });
           }
           case 'new': {
             const result = await fetchToplistDetail(27, pageSize(limit), readOffset(cursor));

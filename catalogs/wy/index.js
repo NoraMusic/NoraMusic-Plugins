@@ -1,6 +1,7 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
-const { button, feed, section, group, choices, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
+// @nora-sdk-playlistRef
+const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
@@ -205,6 +206,7 @@ module.exports = definePlugin({
     }, 1);
 
     catalog.register('wy', {
+      resolvePlaylistRef: catalogPlaylistRef.createResolver({ platform: 'wy', net }),
       async getLyrics({ trackId }) {
         if (!/^\d+$/.test(trackId)) return null;
         const result = await fetchJson(net, `https://music.163.com/api/song/lyric?id=${trackId}&lv=1&kv=1&tv=-1&rv=1`);
@@ -251,10 +253,16 @@ module.exports = definePlugin({
       async home({ pageId, selection, cursor, limit }) {
         switch (pageId) {
           case 'home': return { nodes: [
+            navTabs('home'),
             feed('editorial', '精选推荐'),
-            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '查看全部'),
+            section('recommend', '精选歌单', [feed('featured', '精选歌单')], 'playlists', '全部分类'),
+            section('hot-charts', '热门排行榜', [feed('charts-preview', '热门排行榜')], 'charts', '查看全部榜单'),
             section('new-music', '新歌速递', [feed('new-preview', '新歌')], 'charts', '前往排行榜'),
           ] };
+          case 'charts-preview': {
+            const charts = await loadCharts();
+            return listPage(charts.slice(0, 3), { layout: 'grid', columns: 3 });
+          }
           case 'editorial': {
             const items = await loadHomePlaylists();
             return listPage(items.slice(0, 3), { layout: 'grid', columns: 3, style: 'feature' });
@@ -273,6 +281,7 @@ module.exports = definePlugin({
             return { title: '网易云新歌榜', ...listPage(result.items, { type: 'track', layout: 'stack', nextCursor: result.nextCursor }) };
           }
           case 'playlists': return { title: '网易云歌单', nodes: [
+            navTabs('playlists'),
             feed('playlist-filters', '分类', selection),
             feed('playlist-results', '歌单', selection),
           ] };
@@ -284,7 +293,18 @@ module.exports = definePlugin({
           }
           case 'charts': {
             const result = slice(await loadCharts(), readOffset(cursor), pageSize(limit, 18));
-            return { title: '网易云官方榜单', ...listPage(result.items, { nextCursor: result.nextCursor }) };
+            const page = listPage(result.items, { nextCursor: result.nextCursor });
+            if (!cursor) page.nodes.unshift(navTabs('charts'));
+            return { title: '网易云官方榜单', ...page };
+          }
+          case 'roam': return { title: '音乐漫游', nodes: [
+            navTabs('roam'),
+            roamMoods(selection),
+            feed('roam-tracks', '漫游推荐', selection),
+          ] };
+          case 'roam-tracks': {
+            const { tracks } = await fetchPlaylistDetail('3779629', 30);
+            return listPage(pickRoamTracks(tracks, selection, 16), { type: 'track', layout: 'grid', columns: 2, style: 'row', empty: '暂无可漫游曲目' });
           }
           default: throw new Error('网易云页面不存在');
         }

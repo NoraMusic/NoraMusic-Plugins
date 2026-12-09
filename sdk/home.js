@@ -73,5 +73,53 @@ const catalogHome = (() => {
     };
   }
 
-  return { openPage, button, feed, section, group, note, choices, nodes, listPage, offset, size, slice, memo };
+  const ROAM_MOODS = [
+    { id: 'personal', label: '私人漫游' },
+    { id: 'drive', label: '开车兜风' },
+    { id: 'gaming', label: '游戏上头' },
+    { id: 'guofeng', label: '国风雅韵' },
+    { id: 'night', label: '深夜氛围' },
+  ];
+
+  function navTabs(selected = 'home') {
+    return {
+      type: 'choices',
+      id: 'home-tabs',
+      label: '主页视图',
+      selected,
+      shortcuts: 4,
+      options: [
+        { id: 'home', label: '精选推荐', action: openPage('home') },
+        { id: 'charts', label: '排行榜', action: openPage('charts') },
+        { id: 'playlists', label: '分类歌单', action: openPage('playlists') },
+        { id: 'roam', label: '漫游', action: openPage('roam') },
+      ],
+    };
+  }
+
+  function roamMoods(selection) {
+    const active = ROAM_MOODS.some((m) => m.id === selection) ? selection : 'personal';
+    return {
+      type: 'choices',
+      id: 'roam-moods',
+      label: '漫游场景',
+      selected: active,
+      shortcuts: ROAM_MOODS.length,
+      options: ROAM_MOODS.map((m) => ({
+        id: m.id,
+        label: m.label,
+        action: openPage('roam', m.id),
+      })),
+    };
+  }
+
+  function pickRoamTracks(tracks, selection, count = 16) {
+    const list = Array.isArray(tracks) ? tracks.filter(Boolean) : [];
+    if (list.length <= 1) return list;
+    const idx = Math.max(0, ROAM_MOODS.findIndex((m) => m.id === selection));
+    const shift = (idx * 3) % list.length;
+    return [...list.slice(shift), ...list.slice(0, shift)].slice(0, count);
+  }
+
+  return { openPage, button, feed, section, group, note, choices, navTabs, roamMoods, pickRoamTracks, nodes, listPage, offset, size, slice, memo };
 })();
