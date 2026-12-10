@@ -29,17 +29,168 @@ test('the six packed catalogs register a plugin home layout without contacting p
       net: { request() { assert.fail('The initial layout must not wait for a network request'); } },
     });
     assert.equal(typeof registered.getLyrics, 'function');
-    const home = await registered.home({ pageId: 'home', cursor: null, limit: 30 });
+    const open = (pageId, selection) => registered.home({ pageId, selection, cursor: null, limit: 30 });
+    const home = await open('home');
     assert(home.nodes.some((item) => item.children?.some((child) => child.type === 'feed')));
     const tabs = home.nodes.find((item) => item.id === 'home-tabs');
+    assert(!tabs.options.some(({ id }) => id === 'roam'));
     for (const [kind, label] of [['album', '专辑'], ['artist', '歌手']]) {
-      const tab = tabs?.options.slice(0, tabs.shortcuts).find((option) => option.label === label);
+      const tab = tabs.options.slice(0, tabs.shortcuts).find((option) => option.label === label);
       assert.equal(tab?.action.pageId, `${kind}s`);
-      const page = await registered.home({ pageId: tab.action.pageId, cursor: null, limit: 30 });
+      const page = await open(tab.action.pageId);
       assert(page.nodes.some((item) => item.children?.some((child) =>
         child.type === 'feed' && child.pageId === `${kind}-list`)));
+      if (kind === 'artist') {
+        const initials = page.nodes.find((item) => item.id === 'artist-initials');
+        assert(Number.isInteger(initials?.shortcuts) && initials.shortcuts >= 0 && initials.shortcuts <= 12,
+          `${catalogIds[index]} artist shortcuts must meet the desktop limit`);
+        assert.deepEqual(Array.from(initials.options, ({ id }) => id), ['ALL', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
+        const action = initials.options.find(({ id }) => id === 'Z').action;
+        const filtered = await open(action.pageId, action.selection);
+        assert.equal(filtered.nodes.find(({ id }) => id === 'artist-initials')?.selected, 'Z');
+      }
     }
+    const roam = await open('roam', 'night');
+    const roamTabs = roam.nodes.find((item) => item.id === 'home-tabs');
+    assert.equal(roamTabs?.selected, 'roam');
+    assert(roamTabs.options.some(({ id }) => id === roamTabs.selected),
+      `${catalogIds[index]} must include the selected tab when opening a legacy roam route`);
+    assert.equal(roam.nodes.find(({ id }) => id === 'roam-tracks')?.selection, 'night');
   }
+});
+
+test('Kugou filters artists upstream and reuses photos resolved from artist details', async () => {
+  const folder = catalogFolders[catalogIds.indexOf('kg')];
+  const artifact = pack(await readSource(folder));
+  const entry = zipStoredFiles(artifact.bytes).get(artifact.manifest.entry).toString();
+
+  const site = 'https://www.kugou.com';
+  const listPath = '/yy/singer/index';
+  const detailKey = 'C32KAE941A7D';
+  const photoPath = 'singerimg.kugou.com/uploadpic/pass/softhead';
+  const missingCover = '54GMKB8520E89';
+  const nextPageCover = '61EUK13B64DC5';
+  const profilePhoto = (key, size) => `https://imgessl.kugou.com/uploadpic/softhead/${size}/${key}.jpg`;
+  const artistLink = (key, name, image = '') =>
+    `<a title="${name}" href='${site}/singer/info/${key}/'>${image || name}</a>`;
+  const directory = (artists, next = '#') =>
+    `<div id="poplist"></div><ul>${artists.join('')}</ul><a href="${next}" title="下一页">下一页</a>`;
+  const pages = new Map([
+    ['1-a-6', directory([artistLink('AS4K852B6459', '安室奈美恵')])],
+    ['1-b-6', directory([artistLink('B7DKFBC7B8AE', '浜崎あゆみ')])],
+    ['1-c-6', directory([artistLink('2HRTKFDB22B15', '初音ミク')])],
+    ['1-d-6', directory([
+      artistLink(detailKey, '大塚愛', `<img _src="http://${photoPath}/100/cover.jpg">`),
+      artistLink(detailKey, '大塚愛'),
+      artistLink(missingCover, '當山みれい'),
+      artistLink('H9GK0A26BDD0', 'Dia &amp; Friends'),
+    ], `${site}${listPath}/2-d-6.html`)],
+    ['2-d-6', directory([artistLink(nextPageCover, '大原ゆい子')])],
+    ['1-z-6', directory([])],
+  ]);
+  const trackId = 'ABCDEF0123456789ABCDEF0123456789';
+  const saved = new Map();
+  const artistRequests = [];
+  const directoryRequests = [];
+  function install() {
+    const module = { exports: null };
+    runInNewContext(entry, { module, definePlugin: (value) => value, Intl: undefined, setTimeout, clearTimeout });
+    let provider;
+    module.exports.setup({
+      catalog: { register(key, registered) { assert.equal(key, 'kg'); provider = registered; } },
+      kv: {
+        async get(key) { return saved.get(key); },
+        async set(key, value) { saved.set(key, structuredClone(value)); },
+      },
+      net: { async request(permission, { url, headers }) {
+        assert.equal(permission, 'api');
+        const request = new URL(url);
+        if (request.origin === site) {
+          assert.doesNotMatch(headers['User-Agent'], /iPhone|Mobile/, 'The website redirects mobile users to the unfiltered directory');
+          const slug = request.pathname.match(/^\/yy\/singer\/index\/(.+)\.html$/)?.[1];
+          assert(pages.has(slug), `Unexpected artist directory: ${url}`);
+          directoryRequests.push(slug);
+          return { status: 200, body: pages.get(slug) };
+        }
+        if (request.origin === 'https://m.kugou.com') {
+          const key = request.pathname.match(/^\/singer\/info\/([A-Z0-9]+)\/$/)?.[1];
+          assert.equal(request.searchParams.get('json'), 'true');
+          artistRequests.push(key);
+          if (key === detailKey) {
+            return { status: 200, body: JSON.stringify({ info: { singerid: 1234, singername: '大塚愛' } }) };
+          }
+          if (key === missingCover || key === nextPageCover) {
+            return { status: 200, body: JSON.stringify({ info: { singerid: 5678, imgurl: profilePhoto(key, '{size}') } }) };
+          }
+          return { status: 503 };
+        }
+        assert.equal(request.origin, 'https://mobiles.kugou.com');
+        assert.equal(request.searchParams.get('singerid'), '1234');
+        assert.equal(request.pathname, '/api/v3/singer/song');
+        return { status: 200, body: JSON.stringify({
+          status: 1, data: { info: [{ hash: trackId, filename: '大塚愛 - プラネタリウム' }], total: 1 },
+        }) };
+      } },
+    });
+    return provider;
+  }
+
+  let provider = install();
+  const open = (action, cursor = null, artworkJsonLookup = false) =>
+    provider.home({ pageId: action.pageId, selection: action.selection, limit: 2, cursor, artworkJsonLookup });
+  const artistPage = await open({ pageId: 'artists' });
+  const category = artistPage.nodes.find(({ id }) => id === 'artist-filters').options
+    .find(({ label }) => label === '日韩女歌手');
+  const categoryPage = await open(category.action);
+  const initials = categoryPage.nodes.find(({ id }) => id === 'artist-initials');
+  const feedFor = async (letter) => {
+    const filtered = await open(initials.options.find(({ id }) => id === letter).action);
+    return filtered.nodes.find(({ id }) => id === 'catalog').children.find(({ type }) => type === 'feed');
+  };
+  const artistCards = (page) => page.nodes.find(({ id }) => id === 'items').children;
+  const titles = (page) => Array.from(artistCards(page), (card) => card.children.find(({ id }) => id === 'name').text);
+  for (const [letter, title] of [['A', '安室奈美恵'], ['B', '浜崎あゆみ'], ['C', '初音ミク']]) {
+    assert.deepEqual(titles(await open(await feedFor(letter))), [title]);
+  }
+
+  const feed = await feedFor('D');
+  const beforeLazy = artistRequests.length;
+  const lazy = await open(feed, null, true);
+  assert.deepEqual(titles(lazy), ['大塚愛', '當山みれい']);
+  const lookup = artistCards(lazy)[1].children[0];
+  assert.equal(lookup.artworkLookupUrl, `https://m.kugou.com/singer/info/${missingCover}/?json=true`);
+  assert.match(lookup.artworkLookupJson.userAgent, /iPhone/);
+  assert.equal(artistRequests.length, beforeLazy);
+
+  const first = await open(feed);
+  assert.deepEqual(titles(first), ['大塚愛', '當山みれい']);
+  const rest = await open(feed, first.nextCursor);
+  assert.deepEqual(titles(rest), ['Dia & Friends']);
+  const last = await open(feed, rest.nextCursor);
+  assert.deepEqual(titles(last), ['大原ゆい子']);
+  assert.equal(last.nextCursor, null);
+  const empty = await open(await feedFor('Z'));
+  assert.equal(empty.nextCursor, null);
+  assert.equal(empty.nodes[0].type, 'text');
+
+  const artwork = artistCards(first)[0].children[0];
+  assert.equal(artwork.artworkUrl, `https://${photoPath}/400/cover.jpg`);
+  assert.equal(artistCards(first)[1].children[0].artworkUrl, profilePhoto(missingCover, 400));
+  assert.equal(artistCards(last)[0].children[0].artworkUrl, profilePhoto(nextPageCover, 400));
+  assert.equal(artistCards(rest)[0].children[0].artworkUrl, undefined);
+  const detail = await open(artwork.action);
+  assert.equal(detail.title, '大塚愛');
+  const tracksFeed = detail.nodes.find(({ id }) => id === 'artist-tracks-section').children[0];
+  const tracks = await open(tracksFeed);
+  assert.equal(tracks.nodes[0].children[0].track.trackId, trackId);
+
+  const requestCount = artistRequests.length;
+  const pageCount = directoryRequests.length;
+  provider = install();
+  assert.equal(artistCards(await open(feed))[1].children[0].artworkUrl, profilePhoto(missingCover, 400));
+  assert.equal(artistCards(await open(feed, '2'))[0].children[0].artworkUrl, profilePhoto(nextPageCover, 400));
+  assert.equal(artistRequests.length, requestCount, 'Reopening the plugin should reuse the resolved URLs');
+  assert.equal(directoryRequests.length, pageCount, 'Reopening the plugin should reuse both directory pages');
 });
 
 test('the same source and key reproduce a ZIP verifiable using the .nmp signing contract', async () => {

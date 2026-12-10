@@ -2,10 +2,20 @@
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
 // @nora-sdk-musicPages
-const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-artistInitial
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo, persistentMemo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
+};
+const AVATAR_CACHE_KEY = 'artist-avatars';
+const AVATAR_TTL = 30 * 24 * 60 * 60_000;
+const AVATAR_MISS_TTL = 60 * 60_000;
+const MAX_AVATAR_CACHE_ENTRIES = 1024;
+const MAX_AVATAR_LOOKUPS = 6;
+const AVATAR_JSON = {
+  path: 'data.contents.*.contents.*', fields: ['img2', 'img3', 'img'],
+  match: { field: 'view', value: 'ZJ-SingerDetail-Item' },
 };
 
 const FALLBACK_RANKS = [
@@ -15,13 +25,13 @@ const FALLBACK_RANKS = [
   { id: '23603982', title: '咪咕影视金曲榜' },
 ];
 
-function httpsUrl(url) {
+function httpsUrl(url, resize = true) {
   if (typeof url !== 'string' || !url.trim()) return undefined;
   let clean = url.trim();
   if (clean.startsWith('//')) clean = `https:${clean}`;
   else if (clean.startsWith('/')) clean = `https://d.musicapp.migu.cn${clean}`;
   clean = clean.replace(/^http:\/\//i, 'https://');
-  if (clean.includes('/data/oss/')) {
+  if (resize && clean.includes('/data/oss/')) {
     clean = clean.replace(/_s\.(webp|jpg|png)$/i, '_m.$1');
   }
   return clean.startsWith('https://') ? clean : undefined;
@@ -176,7 +186,7 @@ async function fetchJson(net, url) {
   return data;
 }
 
-function createMusicPages(net, loadIndex) {
+function createMusicPages(net, kv, loadIndex) {
   const { id, clean, countLabel, dateLabel, subtitle, rows, unique } = catalogMusic;
   const root = 'https://app.c.nf.migu.cn';
   const web = async (path) => (await fetchJson(net, `${root}/pc/bmw/${path}`)).data;
@@ -192,7 +202,8 @@ function createMusicPages(net, loadIndex) {
     id: String(row?.resType) === '0' ? id(row?.resId, /^[1-9]\d{0,14}$/) : '',
     title: row?.txt, artworkUrl: httpsUrl(row?.img), subtitle: clean(row?.txt2).replace(/\|/g, '、'),
   });
-  const mapArtist = (row) => ({ id: id(row?.resId), title: row?.txt, artworkUrl: httpsUrl(row?.img) });
+  const artistAvatar = (value) => httpsUrl(value, false);
+  const mapArtist = (row) => ({ id: id(row?.resId), title: clean(row?.txt), artworkUrl: artistAvatar(row?.img) });
   const contents = (data) => rows(data?.contents, '咪咕目录列表格式已变化');
   const children = (data) => contents(data).flatMap((section) => section?.contents ?? []);
 
@@ -201,10 +212,83 @@ function createMusicPages(net, loadIndex) {
     return key;
   }
 
-  const listArtists = memo(async (category) => {
+  const listArtists = persistentMemo(kv, 'artist-directories-v1', async (category) => {
     if (!artistFilters.some(({ id }) => id === category)) throw new Error('咪咕歌手分类无效');
-    return unique(contents(await web(`singer-index/list/v1.0?tab=${category}`)).map(mapArtist));
-  }, artistFilters.length);
+    return unique(contents(await web(`singer-index/list/v1.0?tab=${category}`)).map(mapArtist)).filter(({ title }) => title);
+  }, { maximum: artistFilters.length });
+  const profilePath = (key) => `singer/info/v1.1?singerId=${validate(key)}`;
+  const loadArtist = memo(async (key) => {
+    const items = children(await web(profilePath(key)));
+    const entry = items.find((row) => row?.view === 'ZJ-SingerDetail-Item');
+    const artistId = id(clean(entry?.action).match(/[?&]id=(\d+)(?:&|$)/)?.[1]);
+    if (artistId !== key) throw new Error('未找到对应的咪咕歌手');
+    return {
+      id: artistId, title: entry.txt,
+      artworkUrl: [entry.img2, entry.img3, entry.img].map(artistAvatar).find(Boolean),
+      subtitle: subtitle(countLabel(items.find((row) => row?.action === 'song')?.txt2, '首歌曲'),
+        countLabel(items.find((row) => row?.action === 'album')?.txt2, '张专辑')),
+    };
+  });
+  let savedAvatars;
+  function loadAvatars() {
+    return savedAvatars ??= kv.get(AVATAR_CACHE_KEY).catch(() => undefined)
+      .then((saved) => new Map(Array.isArray(saved) ? saved : []));
+  }
+
+  async function artistPage(items, start, limit, deadline) {
+    const artistAvatars = await loadAvatars();
+    const visible = [];
+    const candidates = [];
+    const now = Date.now();
+    for (const item of items.slice(start, start + limit)) {
+      const cached = artistAvatars.get(item.id);
+      if (cached?.expiresAt > now) {
+        visible.push({ ...item, artworkUrl: cached.artworkUrl || item.artworkUrl });
+        continue;
+      }
+      if (candidates.length === MAX_AVATAR_LOOKUPS) break;
+      const card = { ...item };
+      visible.push(card);
+      candidates.push(card);
+    }
+
+    const time = Math.min(2200, deadline - Date.now() - 250);
+    if (candidates.length && time > 0) {
+      let accepting = true;
+      let changed = false;
+      let timer;
+      const cutoff = new Promise((resolve) => { timer = setTimeout(resolve, time); });
+      const fill = async () => {
+        for (let i = 0; i < candidates.length && accepting; i += 2) {
+          await Promise.all(candidates.slice(i, i + 2).map(async (card) => {
+            const artist = await loadArtist(card.id).catch(() => undefined);
+            if (!accepting || !artist) return;
+            if (artist.artworkUrl) card.artworkUrl = artist.artworkUrl;
+            artistAvatars.delete(card.id);
+            artistAvatars.set(card.id, {
+              artworkUrl: artist.artworkUrl,
+              expiresAt: Date.now() + (artist.artworkUrl ? AVATAR_TTL : AVATAR_MISS_TTL),
+            });
+            changed = true;
+          }));
+        }
+      };
+      await Promise.race([fill(), cutoff]);
+      accepting = false;
+      clearTimeout(timer);
+      if (changed) {
+        for (const [key, value] of artistAvatars) {
+          if (value.expiresAt <= now) artistAvatars.delete(key);
+        }
+        while (artistAvatars.size > MAX_AVATAR_CACHE_ENTRIES) artistAvatars.delete(artistAvatars.keys().next().value);
+        // The desktop host caches the image bytes. Persist the resolved URLs across restarts.
+        await kv.set(AVATAR_CACHE_KEY, [...artistAvatars]).catch(() => {});
+      }
+    }
+    const next = start + visible.length;
+    return { items: visible, nextCursor: next < items.length ? String(next) : null, initialHandled: true };
+  }
+
   const loadReleases = memo(async () =>
     unique(children((await loadIndex()).data).filter((row) => row?.view === 'ZJ-Album-Item').map(mapAlbum)), 1);
   const loadAlbumSongs = memo(async (key) => {
@@ -237,8 +321,27 @@ function createMusicPages(net, loadIndex) {
     async albums({ cursor, limit }) {
       return slice(await loadReleases(), offset(cursor), limit);
     },
-    async artists({ selection, cursor, limit }) {
-      return slice(await listArtists(selection), offset(cursor), limit);
+    async artists({ selection, initial, cursor, limit, deadline = Date.now() + 4500, artworkJsonLookup }) {
+      const artists = await listArtists(selection);
+      const matches = initial ? artists.filter(({ title }) => catalogArtistInitial(title) === initial) : artists;
+      const start = offset(cursor);
+      if (!artworkJsonLookup) return artistPage(matches, start, limit, deadline);
+
+      const page = slice(matches, start, limit);
+      const avatars = await loadAvatars();
+      const now = Date.now();
+      return {
+        ...page, initialHandled: true,
+        items: page.items.map((item) => {
+          const avatar = avatars.get(item.id);
+          if (avatar?.expiresAt > now) return { ...item, artworkUrl: avatar.artworkUrl || item.artworkUrl };
+          return {
+            ...item,
+            artworkLookupUrl: `${root}/pc/bmw/${profilePath(item.id)}`,
+            artworkLookupJson: AVATAR_JSON,
+          };
+        }),
+      };
     },
     async album(key) {
       const { data } = await albumApi(`v2.0?albumId=${validate(key)}`);
@@ -248,17 +351,7 @@ function createMusicPages(net, loadIndex) {
         description: data?.summary,
       };
     },
-    async artist(key) {
-      const data = await web(`singer/info/v1.1?singerId=${validate(key)}`);
-      const items = children(data);
-      const entry = items.find((row) => row?.view === 'ZJ-SingerDetail-Item');
-      return {
-        ...mapArtist(entry),
-        id: id(clean(entry?.action).match(/[?&]id=(\d+)(?:&|$)/)?.[1]),
-        subtitle: subtitle(countLabel(items.find((row) => row?.action === 'song')?.txt2, '首歌曲'),
-          countLabel(items.find((row) => row?.action === 'album')?.txt2, '张专辑')),
-      };
-    },
+    artist: loadArtist,
     albumTracks(input) {
       return page(input, loadAlbumSongs, (data) => ({
         items: rows(data?.songList, '咪咕专辑曲目格式已变化').map(mapSong).filter(Boolean),
@@ -281,10 +374,10 @@ function createMusicPages(net, loadIndex) {
 }
 
 module.exports = definePlugin({
-  setup({ catalog, net }) {
+  setup({ catalog, net, kv }) {
     const loadIndex = memo(() => fetchJson(net,
       'https://app.u.nf.migu.cn/pc/bmw/page-data/music-index-show/v2.0?templateVersion=1'), 1);
-    const musicPages = createMusicPages(net, loadIndex);
+    const musicPages = createMusicPages(net, kv, loadIndex);
     const { tabs: navTabs } = musicPages;
     const plaza = 'https://app.c.nf.migu.cn/pc/v1.0/template/musiclistplaza';
     const rankCache = new Map();
@@ -435,8 +528,8 @@ module.exports = definePlugin({
         };
       },
 
-      async home({ pageId, selection, cursor, limit }) {
-        const music = musicPages.home({ pageId, selection, cursor, limit });
+      async home({ pageId, selection, cursor, limit, artworkJsonLookup }, operation) {
+        const music = musicPages.home({ pageId, selection, cursor, limit, artworkJsonLookup, deadline: operation?.deadline });
         if (music) return music;
         switch (pageId) {
           case 'home': return { nodes: [

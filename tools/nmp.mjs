@@ -41,7 +41,7 @@ export async function readSource(folder) {
   validateManifest(manifest);
   const entry = utf8.decode(await readInput(root, manifest.entry, 4 * 1024 * 1024));
   const markers = manifest.kind === 'catalog' ? entry.split(/\r?\n/, 6) : [];
-  const helpers = await Promise.all(['home', 'lyrics', 'playlistRef', 'musicPages'].filter((name) => markers.includes(`// @nora-sdk-${name}`))
+  const helpers = await Promise.all(['home', 'lyrics', 'playlistRef', 'musicPages', 'artistInitial'].filter((name) => markers.includes(`// @nora-sdk-${name}`))
     .map((name) => readFile(new URL(`../sdk/${name}.js`, import.meta.url), 'utf8')));
   const source = [...helpers, entry].join('\n');
   let iconBytes;

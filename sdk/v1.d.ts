@@ -74,6 +74,8 @@ export interface HomeInput extends PageInput {
   pageId: string;
   /** An optional value sent back from a link or choice. */
   selection?: string;
+  /** The host supports resolving a HomeNode image from a JSON endpoint when visible. */
+  artworkJsonLookup?: true;
 }
 
 export type HomeAction =
@@ -95,7 +97,14 @@ export type HomeNode =
   | { type: 'section'; id: string; title?: string; subtitle?: string; link?: { label: string; action: HomeAction }; children: HomeNode[] }
   | { type: 'text'; id: string; text: string; tone?: 'default' | 'muted' | 'accent'; size?: HomeSize }
   | { type: 'spacer'; id: string; size?: HomeSize }
-  | { type: 'image'; id: string; artworkUrl?: string; artworkLookupUrl?: string; artworkLookupOrigins?: Record<string, string>; alt?: string; ratio?: 'square' | 'wide' | 'portrait'; action?: HomeAction; shape?: 'circle' }
+  | { type: 'image'; id: string; artworkUrl?: string; artworkLookupUrl?: string; artworkLookupOrigins?: Record<string, string>;
+    /** Path to an object in the lookup response. Use * to walk an array. artworkUrl is a fallback. */
+    artworkLookupJson?: {
+      path: string; fields: string[]; match?: { field: string; value: string }; size?: number;
+      /** Optional User-Agent for the JSON request, on supported hosts. */
+      userAgent?: string;
+    };
+    alt?: string; ratio?: 'square' | 'wide' | 'portrait'; action?: HomeAction; shape?: 'circle' }
   | { type: 'track'; id: string; track: Track; style?: 'row' | 'card' }
   | { type: 'playlist'; id: string; playlist: Playlist; style?: 'cover' | 'feature' | 'preview' }
   /** Lazily call home() for this inline region when visible. Feed responses should not contain other feeds. */

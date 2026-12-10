@@ -73,6 +73,67 @@ const catalogHome = (() => {
     };
   }
 
+  function persistentMemo(kv, key, load, { maximum = 48, ttl = 30 * 60_000, maxChars = 260_000 } = {}) {
+    const entries = new Map();
+    const pending = new Map();
+    let restored;
+
+    function remember(row) {
+      const [input] = row;
+      const entry = { row, chars: JSON.stringify(row).length + 1 };
+      entries.delete(input);
+      entries.set(input, entry);
+      while (entries.size > maximum) entries.delete(entries.keys().next().value);
+      return entry;
+    }
+
+    function snapshot() {
+      // Bound the serialized value below the host's 1 MiB message limit, including UTF-8 text.
+      let chars = 2;
+      const saved = [];
+      for (const entry of [...entries.values()].reverse()) {
+        if (chars + entry.chars > maxChars) continue;
+        chars += entry.chars;
+        saved.push(entry.row);
+      }
+      return saved.reverse();
+    }
+
+    return async (input) => {
+      await (restored ??= kv.get(key).then((saved) => {
+        const now = Date.now();
+        if (!Array.isArray(saved)) return;
+        for (const row of saved) {
+          if (Array.isArray(row) && row.length === 3 && typeof row[0] === 'string' && row[1] > now) remember(row);
+        }
+      }).catch(() => {}));
+
+      const prior = entries.get(input);
+      if (prior?.row[1] > Date.now()) {
+        entries.delete(input);
+        entries.set(input, prior);
+        return prior.row[2];
+      }
+      entries.delete(input);
+      if (pending.has(input)) return pending.get(input);
+      const task = (async () => {
+        const value = await load(input);
+        const now = Date.now();
+        for (const [id, { row }] of entries) {
+          if (row[1] <= now) entries.delete(id);
+        }
+        const entry = remember([input, now + ttl, value]);
+        if (entry.chars + 2 <= maxChars) {
+          await kv.set(key, snapshot()).catch(() => {});
+        }
+        return value;
+      })();
+      pending.set(input, task);
+      try { return await task; }
+      finally { pending.delete(input); }
+    };
+  }
+
   const ROAM_MOODS = [
     { id: 'personal', label: '私人漫游' },
     { id: 'drive', label: '开车兜风' },
@@ -82,18 +143,21 @@ const catalogHome = (() => {
   ];
 
   function navTabs(selected = 'home', pages = []) {
+    const tabs = [
+      { id: 'home', label: '精选推荐' },
+      { id: 'charts', label: '排行榜' },
+      { id: 'playlists', label: '分类歌单' },
+      ...pages,
+    ];
+    // A legacy roam route still needs its selected option to pass host validation.
+    if (selected === 'roam') tabs.push({ id: 'roam', label: '漫游' });
     return {
       type: 'choices',
       id: 'home-tabs',
       label: '主页视图',
       selected,
-      shortcuts: 3 + pages.length,
-      options: [
-        { id: 'home', label: '精选推荐', action: openPage('home') },
-        { id: 'charts', label: '排行榜', action: openPage('charts') },
-        { id: 'playlists', label: '分类歌单', action: openPage('playlists') },
-        ...pages.map(({ id, label }) => ({ id, label, action: openPage(id) })),
-      ],
+      shortcuts: Math.min(tabs.length, 12),
+      options: tabs.map(({ id, label }) => ({ id, label, action: openPage(id) })),
     };
   }
 
@@ -121,5 +185,5 @@ const catalogHome = (() => {
     return [...list.slice(shift), ...list.slice(0, shift)].slice(0, count);
   }
 
-  return { openPage, button, feed, section, group, note, choices, navTabs, roamMoods, pickRoamTracks, nodes, listPage, offset, size, slice, memo };
+  return { openPage, button, feed, section, group, note, choices, navTabs, roamMoods, pickRoamTracks, nodes, listPage, offset, size, slice, memo, persistentMemo };
 })();

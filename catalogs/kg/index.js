@@ -2,7 +2,7 @@
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
 // @nora-sdk-musicPages
-const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo, persistentMemo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
@@ -19,6 +19,19 @@ const FALLBACK_RANKS = [
 ];
 const NEW_RANK_ID = '74534';
 const KUGOU_API = 'https://mobiles.kugou.com';
+const ARTIST_DIRECTORY = 'https://www.kugou.com/yy/singer/index';
+const ARTIST_LINK = /^https:\/\/www\.kugou\.com\/singer\/info\/([A-Z0-9]{1,32})\/$/;
+const ARTIST_AVATAR_CACHE_KEY = 'artist-avatars';
+const ARTIST_AVATAR_TTL = 30 * 24 * 60 * 60_000;
+const MAX_CACHED_ARTIST_AVATARS = 1024;
+const MAX_AVATAR_LOOKUPS_PER_PAGE = 6;
+const AVATAR_JSON = { path: 'info', fields: ['imgurl'], size: 400, userAgent: HEADERS['User-Agent'] };
+// The desktop directory redirects mobile user agents to a different list.
+const ARTIST_DIRECTORY_HEADERS = {
+  Accept: 'text/html',
+  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36',
+  Referer: 'https://www.kugou.com/yy/html/singer.html',
+};
 const GATEWAY = 'https://gateway.kugou.com';
 const APP_ID = 1005;
 const CLIENT_VERSION = 20489;
@@ -122,14 +135,18 @@ function mapRankPreview(rows) {
   });
 }
 
-async function fetchJson(net, url, body, headers) {
+async function fetchText(net, url, body, headers) {
   const res = await net.request('api', body === undefined
-    ? { url, method: 'GET', headers: HEADERS }
+    ? { url, method: 'GET', headers: { ...HEADERS, ...headers } }
     : { url, method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/json', ...headers }, body });
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`酷狗接口返回 HTTP ${res.status}`);
   }
-  return JSON.parse(res.body);
+  return res.body;
+}
+
+async function fetchJson(net, url, body, headers) {
+  return JSON.parse(await fetchText(net, url, body, headers));
 }
 
 function readData(root) {
@@ -139,15 +156,56 @@ function readData(root) {
   return root.data;
 }
 
-function createMusicPages(net) {
+function htmlAttribute(tag, name) {
+  const match = tag.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'));
+  return match?.[1] ?? match?.[2] ?? '';
+}
+
+function decodeEntities(text) {
+  const named = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ' };
+  return text.replace(/&(amp|quot|apos|lt|gt|nbsp|#\d+|#x[\da-f]+);/gi, (entity, raw) => {
+    const key = raw.toLowerCase();
+    if (key in named) return named[key];
+    const code = key.startsWith('#x') ? Number.parseInt(key.slice(2), 16) : Number(key.slice(1));
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+  });
+}
+
+function readArtistDirectory(html, nextUrl) {
+  const start = html.search(/\bid\s*=\s*["']poplist["']/i);
+  if (start < 0) throw new Error('酷狗歌手目录格式已变化');
+  const items = new Map();
+  let hasNextPage = false;
+  for (const [, tag, content] of html.slice(start).matchAll(/<a\b((?:[^"'<>]|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a>/gi)) {
+    const href = htmlAttribute(tag, 'href');
+    const name = htmlAttribute(tag, 'title');
+    if (href === nextUrl && name === '下一页') hasNextPage = true;
+    const encoded = ARTIST_LINK.exec(href)?.[1];
+    if (!encoded || !name) continue;
+    const id = `web-${encoded}`;
+    const img = content.match(/<img\b[^>]*>/i)?.[0] ?? '';
+    const artworkUrl = httpsUrl(decodeEntities(htmlAttribute(img, '_src')))
+      ?.replace(/^(https:\/\/singerimg\.kugou\.com\/uploadpic\/(?:pass\/)?softhead\/)100(?=\/)/, (_, path) => `${path}400`);
+    const previous = items.get(id);
+    if (!previous || (!previous.artworkUrl && artworkUrl)) {
+      items.set(id, { id, title: decodeEntities(name), artworkUrl });
+    }
+  }
+  return { items: [...items.values()], hasNextPage };
+}
+
+function createMusicPages(net, kv) {
   const { id, countLabel, dateLabel, rows, subtitle } = catalogMusic;
   const api = async (path, params = '') => readData(await fetchJson(net,
     `${KUGOU_API}/api/v3/${path}?version=9108&plat=0${params ? `&${params}` : ''}`));
   const artistFilters = [
-    { id: '88', label: '全部' },
-    { id: '1', label: '华语男歌手' }, { id: '2', label: '华语女歌手' }, { id: '3', label: '华语组合' },
-    { id: '4', label: '日韩男歌手' }, { id: '5', label: '日韩女歌手' }, { id: '6', label: '日韩组合' },
-    { id: '7', label: '欧美男歌手' }, { id: '8', label: '欧美女歌手' }, { id: '9', label: '欧美组合' },
+    { id: '88', label: '全部', webClass: 1 },
+    { id: '1', label: '华语男歌手', webClass: 2 }, { id: '2', label: '华语女歌手', webClass: 3 },
+    { id: '3', label: '华语组合', webClass: 4 },
+    { id: '4', label: '日韩男歌手', webClass: 5 }, { id: '5', label: '日韩女歌手', webClass: 6 },
+    { id: '6', label: '日韩组合', webClass: 7 },
+    { id: '7', label: '欧美男歌手', webClass: 8 }, { id: '8', label: '欧美女歌手', webClass: 9 },
+    { id: '9', label: '欧美组合', webClass: 10 },
   ];
   const mapAlbum = (row) => ({
     id: id(row?.albumid), title: row?.albumname, artworkUrl: httpsUrl(row?.imgurl),
@@ -159,10 +217,99 @@ function createMusicPages(net) {
     description: row?.intro || row?.profile,
   });
   const loadAlbum = memo(async (key) => mapAlbum(await api('album/info', `albumid=${validate(key)}`)));
+  const webArtistUrl = (key) => {
+    const encoded = /^web-([A-Z0-9]{1,32})$/.exec(key)?.[1];
+    if (!encoded) throw new Error('酷狗歌手 ID 无效');
+    return `https://m.kugou.com/singer/info/${encoded}/?json=true`;
+  };
+  const loadWebArtist = memo(async (key) => {
+    const data = await fetchJson(net, webArtistUrl(key));
+    const artist = mapArtist(data?.info);
+    if (!artist.id) throw new Error('未找到对应的酷狗歌手');
+    return artist;
+  });
+  const loadDirectoryPage = persistentMemo(kv, 'artist-directory-pages-v1', async (key) => {
+    const [rawPage, letter, webClass] = key.split('-');
+    const url = (page) => `${ARTIST_DIRECTORY}/${page}-${letter}-${webClass}.html`;
+    const html = await fetchText(net, url(rawPage), undefined, ARTIST_DIRECTORY_HEADERS);
+    return readArtistDirectory(html, url(Number(rawPage) + 1));
+  });
+  let savedAvatars;
+  function loadAvatars() {
+    return savedAvatars ??= kv.get(ARTIST_AVATAR_CACHE_KEY).catch(() => undefined)
+      .then((saved) => new Map(Array.isArray(saved) ? saved : []));
+  }
+
+  async function directoryCards(items, start, limit, deadline, artworkJsonLookup) {
+    const chunk = slice(items, start, limit);
+    if (chunk.items.every(({ artworkUrl }) => artworkUrl)) return chunk;
+
+    const artistAvatars = await loadAvatars();
+    const cards = [];
+    const missing = [];
+    const now = Date.now();
+    let withoutDirectoryPhoto = 0;
+    for (const item of chunk.items) {
+      // Keep page boundaries consistent before and after the cache is populated.
+      if (!artworkJsonLookup && !item.artworkUrl && ++withoutDirectoryPhoto > MAX_AVATAR_LOOKUPS_PER_PAGE) break;
+      const cached = artistAvatars.get(item.id);
+      const artworkUrl = item.artworkUrl || (cached?.expiresAt > now ? cached.artworkUrl : undefined);
+      const card = { ...item, artworkUrl };
+      if (!artworkUrl) {
+        if (artworkJsonLookup) {
+          card.artworkLookupUrl = webArtistUrl(item.id);
+          card.artworkLookupJson = AVATAR_JSON;
+        } else {
+          missing.push(card);
+        }
+      }
+      cards.push(card);
+    }
+
+    const time = Math.min(2200, deadline - Date.now());
+    if (time > 0 && missing.length) {
+      let done = false;
+      let changed = false;
+      let timer;
+      const timeout = new Promise((resolve) => { timer = setTimeout(resolve, time); });
+      const fill = async () => {
+        // Look up only this feed page, using the host's two allowed concurrent requests.
+        for (let i = 0; i < missing.length && !done; i += 2) {
+          await Promise.all(missing.slice(i, i + 2).map(async (card) => {
+            const artist = await loadWebArtist(card.id).catch(() => undefined);
+            if (done || !artist?.artworkUrl) return;
+            card.artworkUrl = artist.artworkUrl;
+            artistAvatars.delete(card.id);
+            artistAvatars.set(card.id, { artworkUrl: artist.artworkUrl, expiresAt: Date.now() + ARTIST_AVATAR_TTL });
+            changed = true;
+          }));
+        }
+      };
+      await Promise.race([fill(), timeout]);
+      done = true;
+      clearTimeout(timer);
+      if (changed) {
+        // The desktop artwork cache stores the bytes. Keep the resolved URL across plugin sessions.
+        for (const [key, value] of artistAvatars) {
+          if (value.expiresAt <= now) artistAvatars.delete(key);
+        }
+        while (artistAvatars.size > MAX_CACHED_ARTIST_AVATARS) artistAvatars.delete(artistAvatars.keys().next().value);
+        await kv.set(ARTIST_AVATAR_CACHE_KEY, [...artistAvatars]).catch(() => {});
+      }
+    }
+    return {
+      items: cards,
+      nextCursor: cards.length < chunk.items.length ? String(start + cards.length) : chunk.nextCursor,
+    };
+  }
 
   function validate(key) {
     if (!id(key)) throw new Error('酷狗目录 ID 无效');
     return key;
+  }
+
+  async function singerId(key) {
+    return id(key) || (await loadWebArtist(key)).id;
   }
 
   async function paged(path, params, { cursor, limit }, map) {
@@ -193,12 +340,27 @@ function createMusicPages(net) {
       };
     },
     async artists(input) {
-      if (!artistFilters.some((filter) => filter.id === input.selection)) throw new Error('酷狗歌手分类无效');
-      return paged('singer/list', `classid=${input.selection}`, input, mapArtist);
+      const filter = artistFilters.find(({ id }) => id === input.selection);
+      if (!filter) throw new Error('酷狗歌手分类无效');
+      if (filter.id === '88' && !input.initial) return paged('singer/list', '', input, mapArtist);
+
+      // The mobile list ignores classid and has no initial filter. The web directory applies both.
+      const [rawPage, rawStart] = String(input.cursor ?? '').split(':');
+      const page = offset(rawPage, 1);
+      const letter = input.initial.toLowerCase() || 'all';
+      // Leave time for the host to receive results before its 4.5 second deadline.
+      const deadline = Date.now() + 3500;
+      const { items, hasNextPage } = await loadDirectoryPage(`${page}-${letter}-${filter.webClass}`);
+      const { items: chunk, nextCursor: nextOffset } = await directoryCards(items, offset(rawStart), input.limit, deadline, input.artworkJsonLookup);
+      let nextCursor = null;
+      if (nextOffset) nextCursor = `${page}:${nextOffset}`;
+      else if (chunk.length && hasNextPage) nextCursor = String(page + 1);
+      return { items: chunk, nextCursor, initialHandled: true };
     },
     album: loadAlbum,
     async artist(key) {
-      return mapArtist(await api('singer/info', `singerid=${validate(key)}`));
+      if (id(key)) return mapArtist(await api('singer/info', `singerid=${key}`));
+      return { ...(await loadWebArtist(key)), id: key };
     },
     async albumTracks(input) {
       const meta = await loadAlbum(input.selection);
@@ -208,19 +370,19 @@ function createMusicPages(net) {
         return track;
       });
     },
-    artistTracks(input) {
-      return paged('singer/song', `singerid=${validate(input.selection)}`, input, (row) =>
+    async artistTracks(input) {
+      return paged('singer/song', `singerid=${await singerId(input.selection)}`, input, (row) =>
         mapSong({ ...row, AlbumName: row?.album_name }));
     },
-    artistAlbums(input) {
-      return paged('singer/album', `singerid=${validate(input.selection)}`, input, mapAlbum);
+    async artistAlbums(input) {
+      return paged('singer/album', `singerid=${await singerId(input.selection)}`, input, mapAlbum);
     },
   });
 }
 
 module.exports = definePlugin({
-  setup({ catalog, net, crypto, binary }) {
-    const musicPages = createMusicPages(net);
+  setup({ catalog, net, crypto, binary, kv }) {
+    const musicPages = createMusicPages(net, kv);
     const { tabs: navTabs } = musicPages;
     let ranksCache;
 
@@ -365,8 +527,8 @@ module.exports = definePlugin({
         };
       },
 
-      async home({ pageId, selection, cursor, limit }) {
-        const music = musicPages.home({ pageId, selection, cursor, limit });
+      async home({ pageId, selection, cursor, limit, artworkJsonLookup }) {
+        const music = musicPages.home({ pageId, selection, cursor, limit, artworkJsonLookup });
         if (music) return music;
         switch (pageId) {
           case 'home': return { nodes: [

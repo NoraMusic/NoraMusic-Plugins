@@ -147,6 +147,7 @@ function createMusicPages(net) {
     if (Number(result.code) !== 200 || !result.data) throw new Error('酷我歌手目录暂不可用');
     return result.data;
   };
+  const loadDirectory = memo((query) => web(`artistInfo?${query}`));
   const mapAlbum = (row) => ({
     id: id(row?.albumid), title: decodeHtml(row?.album ?? row?.name), artworkUrl: httpsUrl(row?.pic),
     date: dateLabel(row?.releaseDate ?? row?.pub),
@@ -154,7 +155,11 @@ function createMusicPages(net) {
     description: decodeHtml(row?.info),
   });
   const mapArtist = (row) => ({
-    id: id(row?.id), title: decodeHtml(row?.name), artworkUrl: httpsUrl(row?.hts_pic ?? row?.pic300 ?? row?.pic),
+    id: id(row?.id), title: decodeHtml(row?.name),
+    artworkUrl: [row?.hts_pic, row?.pic300, row?.pic, row?.pic120].map(httpsUrl).find(Boolean)?.replace(
+      /^(https:\/\/img[1-4]\.kuwo\.cn\/star\/starheads\/)(?:120|300)(?=\/)/i,
+      (_, prefix) => `${prefix}500`,
+    ),
     subtitle: subtitle(countLabel(row?.musicNum ?? row?.musicnum, '首歌曲'), countLabel(row?.albumNum ?? row?.albumnum, '张专辑')),
     description: decodeHtml(row?.desc),
   });
@@ -178,7 +183,7 @@ function createMusicPages(net) {
     return data;
   });
   const loadPopularAlbums = memo(async () => {
-    const { artistList } = await web('artistInfo?category=0&pn=1&rn=5');
+    const { artistList } = await loadDirectory('category=0&pn=1&rn=5');
     const artists = rows(artistList, '酷我歌手列表格式已变化').map(mapArtist).filter((item) => item.id).slice(0, 5);
     const results = await settleInPairs(artists, async ({ id }) => {
       const data = await web(`artistAlbum?artistid=${id}&pn=1&rn=8`);
@@ -205,7 +210,7 @@ function createMusicPages(net) {
       const category = artistFilters.some((f) => f.id === selection) ? selection : '0';
       const prefix = initial && /^[A-Z]$/.test(initial) ? `&prefix=${initial}` : '';
       const current = offset(cursor, 1);
-      const data = await web(`artistInfo?category=${category}${prefix}&pn=${current}&rn=${limit}`);
+      const data = await loadDirectory(`category=${category}${prefix}&pn=${current}&rn=${limit}`);
       return { ...page(rows(data.artistList, '酷我歌手列表格式已变化'), mapArtist, current, limit, data.total), initialHandled: true };
     },
     async album(key) {

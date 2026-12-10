@@ -141,10 +141,18 @@ function createMusicPages(net) {
       subtitle: subtitle(credits(row?.artists) || row?.artist?.name, date, upcoming && '待发行'),
     };
   };
+  const artistAvatar = (row) => {
+    const profile = httpsUrl(row?.img1v1Url);
+    const alternate = httpsUrl(row?.picUrl);
+    return String(row?.img1v1Id_str ?? row?.img1v1Id) === '0'
+      ? alternate || profile
+      : profile || alternate;
+  };
   const mapArtist = (row) => ({
-    id: id(row?.id), title: row?.name, artworkUrl: httpsUrl(row?.img1v1Url) || httpsUrl(row?.picUrl),
+    id: id(row?.id), title: row?.name, artworkUrl: artistAvatar(row),
     description: row?.briefDesc, subtitle: subtitle(countLabel(row?.musicSize, '首歌曲'), countLabel(row?.albumSize, '张专辑')),
   });
+  const loadDirectory = memo((query) => api(`artist/list?${query}`));
   const loadAlbum = memo(async (key) => {
     if (!id(key)) throw new Error('网易云专辑 ID 无效');
     const result = await api(`v1/album/${key}`);
@@ -168,7 +176,7 @@ function createMusicPages(net) {
       const [area, type] = active === 'all' ? ['-1', '-1'] : active.split('-');
       const initialCode = initial && /^[A-Z]$/.test(initial) ? initial.charCodeAt(0) : -1;
       const start = readOffset(cursor);
-      const data = await api(`artist/list?area=${area}&type=${type}&initial=${initialCode}&offset=${start}&limit=${limit}&total=true`);
+      const data = await loadDirectory(`area=${area}&type=${type}&initial=${initialCode}&offset=${start}&limit=${limit}&total=true`);
       return { ...paged(rows(data.artists, '网易云歌手列表格式已变化'), mapArtist, start, data.more === true), initialHandled: true };
     },
     async album(key) {

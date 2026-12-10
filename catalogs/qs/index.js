@@ -2,7 +2,8 @@
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
 // @nora-sdk-musicPages
-const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-artistInitial
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo, persistentMemo } = catalogHome;
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0',
@@ -173,30 +174,38 @@ function chartEntry(raw) {
       const key = id(artist?.id);
       const title = artist?.name || artist?.simple_display_name;
       if (!key || !title) return [];
+      const fallbackAvatarUrl = resolveCover(artist.user_info?.medium_avatar_url)?.replace(
+        /^https:\/\/(p(?:3|6|9|11|26))\.douyinpic\.com(?=\/aweme\/)/i,
+        'https://$1-luna.douyinpic.com',
+      );
       return [{
         id: key, title,
-        artworkUrl: resolveCover(artist.url_avatar) || resolveCover(artist.user_info?.medium_avatar_url),
+        artworkUrl: resolveCover(artist.url_avatar), fallbackAvatarUrl,
       }];
     }),
   };
 }
 
-function createMusicPages(fetchChartDetail, loadTrackPage) {
+function createMusicPages(kv, fetchChartDetail, loadTrackPage) {
   const { countLabel, unique, settleInPairs } = catalogMusic;
+  const loadChartEntries = persistentMemo(kv, 'directory-chart-entries-v1',
+    async (id) => (await fetchChartDetail(id)).entries, { maximum: QS_CHARTS.length });
   const loadIndex = memo(async () => {
-    const results = await settleInPairs(QS_CHARTS, ({ id }) => fetchChartDetail(id));
+    const results = await settleInPairs(QS_CHARTS, ({ id }) => loadChartEntries(id));
     const albums = new Map();
     const artists = new Map();
     function add(collection, item, track, album) {
       if (!item?.title) return;
-      if (!collection.has(item.id)) collection.set(item.id, { item, tracks: new Map(), albums: new Map() });
+      if (!collection.has(item.id)) collection.set(item.id, { item: { ...item }, tracks: new Map(), albums: new Map() });
       const entry = collection.get(item.id);
+      if (!entry.item.artworkUrl && item.artworkUrl) entry.item.artworkUrl = item.artworkUrl;
+      if (!entry.item.fallbackAvatarUrl && item.fallbackAvatarUrl) entry.item.fallbackAvatarUrl = item.fallbackAvatarUrl;
       entry.tracks.set(track.trackId, track);
       if (album?.title) entry.albums.set(album.id, album);
     }
     for (const result of results) {
       if (result.status !== 'fulfilled') continue;
-      for (const { track, album, artists: credits } of result.value.entries) {
+      for (const { track, album, artists: credits } of result.value) {
         add(albums, album, track);
         for (const artist of credits) add(artists, artist, track, album);
       }
@@ -210,6 +219,11 @@ function createMusicPages(fetchChartDetail, loadTrackPage) {
     if (!item) throw new Error('该条目暂未收录在汽水榜单中。');
     return item;
   }
+
+  const artistSummary = ({ item, tracks }) => ({
+    id: item.id, title: item.title, artworkUrl: item.artworkUrl || item.fallbackAvatarUrl,
+    subtitle: countLabel(tracks.size, '首上榜歌曲'),
+  });
 
   const related = memo(async (key) => {
     const { tracks } = await entry('artists', key);
@@ -234,19 +248,16 @@ function createMusicPages(fetchChartDetail, loadTrackPage) {
       const { albums } = await loadIndex();
       return slice([...albums.values()].map(({ item }) => item), offset(cursor), limit);
     },
-    async artists({ cursor, limit }) {
+    async artists({ initial, cursor, limit }) {
       const { artists } = await loadIndex();
-      const items = [...artists.values()].map(({ item, tracks }) => ({
-        ...item, subtitle: countLabel(tracks.size, '首上榜歌曲'),
-      }));
-      return slice(items, offset(cursor), limit);
+      const items = [...artists.values()].filter(({ item }) => !initial || catalogArtistInitial(item.title) === initial);
+      return { ...slice(items.map(artistSummary), offset(cursor), limit), initialHandled: true };
     },
     async album(key) {
       return (await entry('albums', key)).item;
     },
     async artist(key) {
-      const { item, tracks } = await entry('artists', key);
-      return { ...item, subtitle: countLabel(tracks.size, '首上榜歌曲') };
+      return artistSummary(await entry('artists', key));
     },
     async albumTracks({ selection, cursor, limit }) {
       return slice([...(await entry('albums', selection)).tracks.values()], offset(cursor), limit);
@@ -261,7 +272,7 @@ function createMusicPages(fetchChartDetail, loadTrackPage) {
 }
 
 module.exports = definePlugin({
-  setup({ catalog, net }) {
+  setup({ catalog, net, kv }) {
     const chartCache = new Map();
     const chartCacheTtl = 2 * 60_000;
 
@@ -302,7 +313,7 @@ module.exports = definePlugin({
     }
     const loadTrackPage = (key) => fetchJson(net,
       `https://beta-luna.douyin.com/luna/h5/seo_track?device_platform=web&track_id=${encodeURIComponent(key)}`);
-    const musicPages = createMusicPages(fetchChartDetail, loadTrackPage);
+    const musicPages = createMusicPages(kv, fetchChartDetail, loadTrackPage);
     const { tabs: navTabs } = musicPages;
 
     const loadDiscoverPlaylists = memo(async (categoryId) => {

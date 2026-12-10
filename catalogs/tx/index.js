@@ -107,9 +107,13 @@ function createMusicPages(musicu) {
   };
   const artistInfo = (row) => {
     const key = mid(row?.singer_mid ?? row?.mid);
+    const photo = httpsUrl(row?.singer_pic)?.replace(
+      /^(https:\/\/y\.gtimg\.cn\/music\/photo_new\/T001R)300x300(?=M000[a-z0-9]{14}\.webp$)/i,
+      (_, prefix) => `${prefix}500x500`,
+    );
     return {
       id: key, title: row?.singer_name ?? row?.name,
-      artworkUrl: httpsUrl(row?.singer_pic) || (key ? `https://y.gtimg.cn/music/photo_new/T001R300x300M000${key}.webp` : undefined),
+      artworkUrl: photo || (key ? `https://y.gtimg.cn/music/photo_new/T001R500x500M000${key}.webp` : undefined),
     };
   };
   const song = (row) => row?.songInfo ?? row?.song_info ?? row;

@@ -60,6 +60,7 @@ const catalogMusic = (() => {
   function image(item, type, action) {
     return {
       type: 'image', id: 'artwork', artworkUrl: item.artworkUrl, alt: action ? clean(item.title) : '',
+      ...(item.artworkLookupUrl && { artworkLookupUrl: item.artworkLookupUrl, artworkLookupJson: item.artworkLookupJson }),
       shape: type === 'artist' ? 'circle' : undefined, action,
     };
   }
@@ -158,8 +159,9 @@ const catalogMusic = (() => {
             })),
           });
         }
+        // The host limits shortcuts to 12. The full alphabet stays in options.
         nodes.push({
-          type: 'choices', id: 'artist-initials', label: '首字母筛选', selected: initial || 'ALL', shortcuts: 27,
+          type: 'choices', id: 'artist-initials', label: '首字母筛选', selected: initial || 'ALL', shortcuts: 12,
           options: [
             { id: 'ALL', label: '热门', action: openPage(pageId, encodeArtistSelection(filter?.id, '')) },
             ...ALPHABET.map((letter) => ({
@@ -221,8 +223,8 @@ const catalogMusic = (() => {
 
     return {
       tabs,
-      home({ pageId, selection, cursor, limit }) {
-        const input = { selection, cursor, limit: size(limit, 24) };
+      home({ pageId, selection, cursor, limit, deadline, artworkJsonLookup }) {
+        const input = { selection, cursor, limit: size(limit, 24), deadline, artworkJsonLookup };
         switch (pageId) {
           case 'albums': return listScreen('album', albumLabel);
           case 'artists': return listScreen('artist', artistLabel, selection, artistFilters, artistScope);
