@@ -144,7 +144,10 @@ function createMusicPages(net) {
   const api = async (path, params = '') => readData(await fetchJson(net,
     `${KUGOU_API}/api/v3/${path}?version=9108&plat=0${params ? `&${params}` : ''}`));
   const artistFilters = [
-    { id: '88', label: '全部' }, { id: '1', label: '华语' }, { id: '2', label: '欧美' }, { id: '3', label: '日韩' },
+    { id: '88', label: '全部' },
+    { id: '1', label: '华语男歌手' }, { id: '2', label: '华语女歌手' }, { id: '3', label: '华语组合' },
+    { id: '4', label: '日韩男歌手' }, { id: '5', label: '日韩女歌手' }, { id: '6', label: '日韩组合' },
+    { id: '7', label: '欧美男歌手' }, { id: '8', label: '欧美女歌手' }, { id: '9', label: '欧美组合' },
   ];
   const mapAlbum = (row) => ({
     id: id(row?.albumid), title: row?.albumname, artworkUrl: httpsUrl(row?.imgurl),

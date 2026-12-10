@@ -189,15 +189,24 @@ function createMusicPages(net) {
     return unique(available.flatMap((r) => r.value)).sort((a, b) => b.date.localeCompare(a.date));
   }, 1);
 
+  const artistFilters = [
+    { id: '0', label: '全部' },
+    { id: '1', label: '华语男歌手' }, { id: '2', label: '华语女歌手' }, { id: '3', label: '华语组合' },
+    { id: '4', label: '日韩男歌手' }, { id: '5', label: '日韩女歌手' }, { id: '6', label: '日韩组合' },
+    { id: '7', label: '欧美男歌手' }, { id: '8', label: '欧美女歌手' }, { id: '9', label: '欧美组合' },
+  ];
+
   return catalogMusic.create({
-    albumLabel: '热门歌手专辑',
+    albumLabel: '热门歌手专辑', artistFilters,
     async albums({ cursor, limit }) {
       return slice(await loadPopularAlbums(), offset(cursor), limit);
     },
-    async artists({ cursor, limit }) {
+    async artists({ selection, initial, cursor, limit }) {
+      const category = artistFilters.some((f) => f.id === selection) ? selection : '0';
+      const prefix = initial && /^[A-Z]$/.test(initial) ? `&prefix=${initial}` : '';
       const current = offset(cursor, 1);
-      const data = await web(`artistInfo?category=0&pn=${current}&rn=${limit}`);
-      return page(rows(data.artistList, '酷我歌手列表格式已变化'), mapArtist, current, limit, data.total);
+      const data = await web(`artistInfo?category=${category}${prefix}&pn=${current}&rn=${limit}`);
+      return { ...page(rows(data.artistList, '酷我歌手列表格式已变化'), mapArtist, current, limit, data.total), initialHandled: true };
     },
     async album(key) {
       return mapAlbum(await loadAlbum(`${validate(key)}:0:24`));

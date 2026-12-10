@@ -127,6 +127,7 @@ function createMusicPages(net) {
   const { id, credits, countLabel, dateLabel, subtitle, rows } = catalogMusic;
   const api = (path) => fetchJson(net, `https://music.163.com/api/${path}`);
   const artistFilters = [
+    { id: 'all', label: '全部' },
     { id: '7-1', label: '华语男歌手' }, { id: '7-2', label: '华语女歌手' }, { id: '7-3', label: '华语组合' },
     { id: '96-1', label: '欧美男歌手' }, { id: '96-2', label: '欧美女歌手' }, { id: '96-3', label: '欧美组合' },
     { id: '8-1', label: '日本男歌手' }, { id: '8-2', label: '日本女歌手' }, { id: '8-3', label: '日本组合' },
@@ -162,12 +163,13 @@ function createMusicPages(net) {
       const items = rows(data.albums, '网易云专辑列表格式已变化');
       return paged(items, mapAlbum, start, start + items.length < Number(data.total));
     },
-    async artists({ selection, cursor, limit }) {
-      if (!artistFilters.some((filter) => filter.id === selection)) throw new Error('网易云歌手分类无效');
-      const [area, type] = selection.split('-');
+    async artists({ selection, initial, cursor, limit }) {
+      const active = artistFilters.some((filter) => filter.id === selection) ? selection : 'all';
+      const [area, type] = active === 'all' ? ['-1', '-1'] : active.split('-');
+      const initialCode = initial && /^[A-Z]$/.test(initial) ? initial.charCodeAt(0) : -1;
       const start = readOffset(cursor);
-      const data = await api(`artist/list?area=${area}&type=${type}&offset=${start}&limit=${limit}&total=true`);
-      return paged(rows(data.artists, '网易云歌手列表格式已变化'), mapArtist, start, data.more === true);
+      const data = await api(`artist/list?area=${area}&type=${type}&initial=${initialCode}&offset=${start}&limit=${limit}&total=true`);
+      return { ...paged(rows(data.artists, '网易云歌手列表格式已变化'), mapArtist, start, data.more === true), initialHandled: true };
     },
     async album(key) {
       const data = await loadAlbum(key);

@@ -128,9 +128,26 @@ function createMusicPages(musicu) {
   const loadArtistSongs = (key, start, limit) => rpc('musichall.song_list_server', 'GetSingerSongList', {
     singerMid: valid(key), begin: start, num: limit, order: 1,
   });
-  const loadDirectory = memo(async (origin) => {
+  const artistFilters = [
+    { id: 'all', label: '全部', area: -100, sex: -100 },
+    { id: 'cn-m', label: '内地男歌手', area: 200, sex: 0 },
+    { id: 'cn-f', label: '内地女歌手', area: 200, sex: 1 },
+    { id: 'cn-g', label: '内地组合', area: 200, sex: 2 },
+    { id: 'hk-m', label: '港台男歌手', area: 2, sex: 0 },
+    { id: 'hk-f', label: '港台女歌手', area: 2, sex: 1 },
+    { id: 'hk-g', label: '港台组合', area: 2, sex: 2 },
+    { id: 'eu-m', label: '欧美男歌手', area: 5, sex: 0 },
+    { id: 'eu-f', label: '欧美女歌手', area: 5, sex: 1 },
+    { id: 'eu-g', label: '欧美组合', area: 5, sex: 2 },
+    { id: 'jp-m', label: '日本男歌手', area: 4, sex: 0 },
+    { id: 'jp-f', label: '日本女歌手', area: 4, sex: 1 },
+    { id: 'kr-m', label: '韩国男歌手', area: 3, sex: 0 },
+    { id: 'kr-f', label: '韩国女歌手', area: 3, sex: 1 },
+  ];
+  const loadDirectory = memo(async (cacheKey) => {
+    const [area, sex, idx, origin] = cacheKey.split(':').map(Number);
     return rpc('music.musichallSinger.SingerList', 'GetSingerListIndex', {
-      area: -100, sex: -100, genre: -100, index: -100, sin: origin, cur_page: origin / 80 + 1,
+      area, sex, genre: -100, index: idx, sin: origin, cur_page: origin / 80 + 1,
     });
   });
   const loadArtistAlbums = memo(async (key) => {
@@ -141,7 +158,7 @@ function createMusicPages(musicu) {
   });
 
   return catalogMusic.create({
-    albumLabel: '专辑库',
+    albumLabel: '专辑库', artistFilters,
     async albums({ cursor, limit }) {
       const start = readOffset(cursor);
       const data = await rpc('music.web_album_library', 'get_album_by_tags', {
@@ -149,16 +166,21 @@ function createMusicPages(musicu) {
       });
       return windowPage(rows(data.list, 'QQ 音乐专辑库格式已变化'), albumInfo, start, start, limit, data.total);
     },
-    async artists({ cursor, limit }) {
+    async artists({ selection, initial, cursor, limit }) {
+      const filter = artistFilters.find((f) => f.id === selection) ?? artistFilters[0];
+      const idx = initial && /^[A-Z]$/.test(initial) ? initial.charCodeAt(0) - 64 : -100;
       const start = readOffset(cursor);
       const origin = Math.floor(start / 80) * 80;
-      const data = await loadDirectory(origin);
-      return windowPage(rows(data.singerlist, 'QQ 音乐歌手列表格式已变化'), (row) => {
-        const item = artistInfo(row);
-        if (item.id && item.title) artistMeta.set(item.id, item);
-        if (artistMeta.size > 320) artistMeta.delete(artistMeta.keys().next().value);
-        return item;
-      }, start, origin, limit, data.total);
+      const data = await loadDirectory(`${filter.area}:${filter.sex}:${idx}:${origin}`);
+      return {
+        ...windowPage(rows(data.singerlist, 'QQ 音乐歌手列表格式已变化'), (row) => {
+          const item = artistInfo(row);
+          if (item.id && item.title) artistMeta.set(item.id, item);
+          if (artistMeta.size > 320) artistMeta.delete(artistMeta.keys().next().value);
+          return item;
+        }, start, origin, limit, data.total),
+        initialHandled: true,
+      };
     },
     async album(key) {
       const data = await rpc('music.musichallAlbum.AlbumInfoServer', 'GetAlbumDetail', { albumMid: valid(key) });

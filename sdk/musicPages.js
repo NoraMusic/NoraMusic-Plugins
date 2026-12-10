@@ -93,6 +93,47 @@ const catalogMusic = (() => {
     };
   }
 
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  const PINYIN_BOUNDS = [
+    ['A', '阿'], ['B', '芭'], ['C', '擦'], ['D', '搭'], ['E', '蛾'], ['F', '发'],
+    ['G', '噶'], ['H', '哈'], ['J', '击'], ['K', '喀'], ['L', '垃'], ['M', '妈'],
+    ['N', '拿'], ['O', '哦'], ['P', '啪'], ['Q', '期'], ['R', '然'], ['S', '撒'],
+    ['T', '塌'], ['W', '挖'], ['X', '昔'], ['Y', '压'], ['Z', '匝'],
+  ];
+  const zhCollator = typeof Intl !== 'undefined' && Intl.Collator
+    ? new Intl.Collator('zh-Hans-CN-u-co-pinyin')
+    : null;
+
+  function artistInitialOf(name) {
+    const first = clean(name).replace(/^[\s"'“”‘’《》【】()（）·.\-]+/, '').slice(0, 1);
+    if (!first) return '';
+    if (/^[A-Za-z]$/.test(first)) return first.toUpperCase();
+    if (zhCollator && /[\u4e00-\u9fff]/.test(first)) {
+      let matched = 'A';
+      for (const [letter, boundary] of PINYIN_BOUNDS) {
+        if (zhCollator.compare(first, boundary) >= 0) matched = letter;
+        else break;
+      }
+      return matched;
+    }
+    return '';
+  }
+
+  function parseArtistSelection(raw, filters) {
+    const textValue = typeof raw === 'string' ? raw : '';
+    const sep = textValue.indexOf('::');
+    const rawFilter = sep >= 0 ? textValue.slice(0, sep) : textValue;
+    const rawInitial = sep >= 0 ? textValue.slice(sep + 2).toUpperCase() : '';
+    const filter = filters?.find(({ id }) => id === rawFilter) ?? filters?.[0];
+    const initial = ALPHABET.includes(rawInitial) ? rawInitial : '';
+    return { filter, initial };
+  }
+
+  function encodeArtistSelection(filterId, initial) {
+    if (!initial) return filterId || undefined;
+    return `${filterId ?? ''}::${initial}`;
+  }
+
   function create({
     albums, artists, album, artist, albumTracks, artistTracks, artistAlbums,
     albumLabel = '专辑', artistLabel = '歌手', artistFilters,
@@ -103,20 +144,59 @@ const catalogMusic = (() => {
 
     function listScreen(type, label, selection, filters, scope) {
       const pageId = `${type}s`;
-      const filter = filters?.find(({ id }) => id === selection) ?? filters?.[0];
       const nodes = [tabs(pageId)];
-      if (filter) nodes.push({
-        type: 'choices', id: 'artist-filters', label: '歌手分类', selected: filter.id, shortcuts: 5,
-        options: filters.map(({ id, label }) => ({ id, label, action: openPage(pageId, id) })),
-      });
+      let feedSelection = selection;
+
+      if (type === 'artist') {
+        const { filter, initial } = parseArtistSelection(selection, filters);
+        feedSelection = encodeArtistSelection(filter?.id, initial);
+        if (filter && filters?.length) {
+          nodes.push({
+            type: 'choices', id: 'artist-filters', label: '歌手分类', selected: filter.id, shortcuts: Math.min(filters.length, 10),
+            options: filters.map(({ id, label: optLabel }) => ({
+              id, label: optLabel, action: openPage(pageId, encodeArtistSelection(id, initial)),
+            })),
+          });
+        }
+        nodes.push({
+          type: 'choices', id: 'artist-initials', label: '首字母筛选', selected: initial || 'ALL', shortcuts: 27,
+          options: [
+            { id: 'ALL', label: '热门', action: openPage(pageId, encodeArtistSelection(filter?.id, '')) },
+            ...ALPHABET.map((letter) => ({
+              id: letter, label: letter, action: openPage(pageId, encodeArtistSelection(filter?.id, letter)),
+            })),
+          ],
+        });
+      }
+
       nodes.push(section('catalog', label, [
         ...(scope ? [note(scope)] : []),
-        feed(`${type}-list`, label, filter?.id),
+        feed(`${type}-list`, label, feedSelection),
       ]));
       return { title: label, nodes };
     }
 
     async function cardPage(load, input, type) {
+      if (type === 'artist') {
+        const { filter, initial } = parseArtistSelection(input.selection, artistFilters);
+        const baseInput = { ...input, selection: filter?.id, initial };
+        const first = await load(baseInput);
+        if (!initial || first.initialHandled) {
+          return cards(first.items, type, first.nextCursor, input.cursor);
+        }
+        // Fallback client-side A-Z initial filter for providers without native initial query
+        const matched = first.items.filter((item) => artistInitialOf(item?.title) === initial);
+        let nextCursor = first.nextCursor ?? null;
+        let hops = 0;
+        while (matched.length < 18 && nextCursor && hops < 4) {
+          const more = await load({ ...baseInput, cursor: nextCursor });
+          matched.push(...more.items.filter((item) => artistInitialOf(item?.title) === initial));
+          if (more.nextCursor === nextCursor) { nextCursor = null; break; }
+          nextCursor = more.nextCursor ?? null;
+          hops++;
+        }
+        return cards(matched, type, nextCursor, input.cursor);
+      }
       const { items, nextCursor } = await load(input);
       return cards(items, type, nextCursor, input.cursor);
     }

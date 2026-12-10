@@ -87,12 +87,11 @@ const catalogHome = (() => {
       id: 'home-tabs',
       label: '主页视图',
       selected,
-      shortcuts: 4 + pages.length,
+      shortcuts: 3 + pages.length,
       options: [
         { id: 'home', label: '精选推荐', action: openPage('home') },
         { id: 'charts', label: '排行榜', action: openPage('charts') },
         { id: 'playlists', label: '分类歌单', action: openPage('playlists') },
-        { id: 'roam', label: '漫游', action: openPage('roam') },
         ...pages.map(({ id, label }) => ({ id, label, action: openPage(id) })),
       ],
     };
