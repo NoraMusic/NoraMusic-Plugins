@@ -5,8 +5,8 @@
   "publisherId": "com.noramusic",
   "name": "网易云音乐曲库",
   "icon": "icon.svg",
-  "description": "接入网易云音乐主页推荐、官方榜单、热门歌单广场、全站搜索与歌单详情，支持与 LX 音源联动播放。",
-  "version": "1.0.7",
+  "description": "接入网易云音乐主页推荐、官方榜单、热门歌单、新碟、分类歌手和全站搜索，支持与 LX 音源联动播放。",
+  "version": "1.0.8",
   "minAppVersion": "0.1.5",
   "kind": "catalog",
   "entry": "index.js",
@@ -28,7 +28,7 @@
         "https://y.music.163.com",
         "https://163cn.tv"
       ],
-      "reason": "获取网易云音乐推荐歌单、排行榜、歌单详情、歌曲搜索结果与歌词"
+      "reason": "获取网易云音乐推荐歌单、排行榜、歌单详情、专辑与歌手目录、歌曲搜索结果与歌词"
     },
     {
       "key": "artwork",
@@ -40,7 +40,7 @@
         "https://p3.music.126.net",
         "https://p4.music.126.net"
       ],
-      "reason": "加载网易云音乐歌曲与歌单封面图片"
+      "reason": "加载网易云音乐歌曲、歌单、专辑封面与歌手头像"
     }
   ]
 }

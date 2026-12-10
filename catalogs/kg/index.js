@@ -1,7 +1,8 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
-const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-musicPages
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
@@ -138,8 +139,86 @@ function readData(root) {
   return root.data;
 }
 
+function createMusicPages(net) {
+  const { id, countLabel, dateLabel, rows, subtitle } = catalogMusic;
+  const api = async (path, params = '') => readData(await fetchJson(net,
+    `${KUGOU_API}/api/v3/${path}?version=9108&plat=0${params ? `&${params}` : ''}`));
+  const artistFilters = [
+    { id: '88', label: '全部' }, { id: '1', label: '华语' }, { id: '2', label: '欧美' }, { id: '3', label: '日韩' },
+  ];
+  const mapAlbum = (row) => ({
+    id: id(row?.albumid), title: row?.albumname, artworkUrl: httpsUrl(row?.imgurl),
+    subtitle: subtitle(row?.singername, dateLabel(row?.publishtime)), description: row?.intro,
+  });
+  const mapArtist = (row) => ({
+    id: id(row?.singerid), title: row?.singername, artworkUrl: httpsUrl(row?.imgurl),
+    subtitle: subtitle(countLabel(row?.songcount, '首歌曲'), countLabel(row?.albumcount, '张专辑')),
+    description: row?.intro || row?.profile,
+  });
+  const loadAlbum = memo(async (key) => mapAlbum(await api('album/info', `albumid=${validate(key)}`)));
+
+  function validate(key) {
+    if (!id(key)) throw new Error('酷狗目录 ID 无效');
+    return key;
+  }
+
+  async function paged(path, params, { cursor, limit }, map) {
+    const page = offset(cursor, 1);
+    const data = await api(path, `${params}&page=${page}&pagesize=${limit}`);
+    const list = rows(data.info, '酷狗目录列表格式已变化');
+    return {
+      items: list.map(map).filter(Boolean),
+      nextCursor: list.length && page * limit < Number(data.total) ? String(page + 1) : null,
+    };
+  }
+
+  return catalogMusic.create({
+    albumLabel: '新碟', artistFilters,
+    async albums({ cursor, limit }) {
+      // The upstream catalog can repeat a page. Carry its IDs across requests to stop repeated results.
+      const [rawPage, previous = ''] = String(cursor ?? '').split(':');
+      const page = offset(rawPage, 1);
+      const pageSize = Math.min(limit, 20);
+      const data = await api('album/list', `type=1&page=${page}&pagesize=${pageSize}`);
+      const list = rows(data.info, '酷狗专辑列表格式已变化');
+      const seen = new Set(previous.split(','));
+      const items = list.map(mapAlbum).filter((item) => item.id && !seen.has(item.id));
+      return {
+        items,
+        nextCursor: items.length && page * pageSize < Number(data.total)
+          ? `${page + 1}:${list.map((row) => id(row?.albumid)).filter(Boolean).join(',')}` : null,
+      };
+    },
+    async artists(input) {
+      if (!artistFilters.some((filter) => filter.id === input.selection)) throw new Error('酷狗歌手分类无效');
+      return paged('singer/list', `classid=${input.selection}`, input, mapArtist);
+    },
+    album: loadAlbum,
+    async artist(key) {
+      return mapArtist(await api('singer/info', `singerid=${validate(key)}`));
+    },
+    async albumTracks(input) {
+      const meta = await loadAlbum(input.selection);
+      return paged('album/song', `albumid=${validate(input.selection)}`, input, (row) => {
+        const track = mapSong({ ...row, AlbumName: meta.title });
+        if (track && !track.artworkUrl) track.artworkUrl = meta.artworkUrl;
+        return track;
+      });
+    },
+    artistTracks(input) {
+      return paged('singer/song', `singerid=${validate(input.selection)}`, input, (row) =>
+        mapSong({ ...row, AlbumName: row?.album_name }));
+    },
+    artistAlbums(input) {
+      return paged('singer/album', `singerid=${validate(input.selection)}`, input, mapAlbum);
+    },
+  });
+}
+
 module.exports = definePlugin({
   setup({ catalog, net, crypto, binary }) {
+    const musicPages = createMusicPages(net);
+    const { tabs: navTabs } = musicPages;
     let ranksCache;
 
     function gateway(path, buildBody, headers) {
@@ -284,6 +363,8 @@ module.exports = definePlugin({
       },
 
       async home({ pageId, selection, cursor, limit }) {
+        const music = musicPages.home({ pageId, selection, cursor, limit });
+        if (music) return music;
         switch (pageId) {
           case 'home': return { nodes: [
             navTabs('home'),

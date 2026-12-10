@@ -91,11 +91,11 @@ export interface HomeFilter {
 type HomeSize = 'small' | 'medium' | 'large';
 
 export type HomeNode =
-  | { type: 'group'; id: string; layout: 'stack' | 'row' | 'grid'; columns?: number; children: HomeNode[]; filter?: HomeFilter }
+  | { type: 'group'; id: string; layout: 'stack' | 'row' | 'grid'; columns?: number; children: HomeNode[]; filter?: HomeFilter; presentation?: 'artwork-card' | 'artwork-header' }
   | { type: 'section'; id: string; title?: string; subtitle?: string; link?: { label: string; action: HomeAction }; children: HomeNode[] }
   | { type: 'text'; id: string; text: string; tone?: 'default' | 'muted' | 'accent'; size?: HomeSize }
   | { type: 'spacer'; id: string; size?: HomeSize }
-  | { type: 'image'; id: string; artworkUrl?: string; artworkLookupUrl?: string; artworkLookupOrigins?: Record<string, string>; alt?: string; ratio?: 'square' | 'wide' | 'portrait'; action?: HomeAction }
+  | { type: 'image'; id: string; artworkUrl?: string; artworkLookupUrl?: string; artworkLookupOrigins?: Record<string, string>; alt?: string; ratio?: 'square' | 'wide' | 'portrait'; action?: HomeAction; shape?: 'circle' }
   | { type: 'track'; id: string; track: Track; style?: 'row' | 'card' }
   | { type: 'playlist'; id: string; playlist: Playlist; style?: 'cover' | 'feature' | 'preview' }
   /** Lazily call home() for this inline region when visible. Feed responses should not contain other feeds. */

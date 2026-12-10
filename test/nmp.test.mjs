@@ -31,6 +31,14 @@ test('the six packed catalogs register a plugin home layout without contacting p
     assert.equal(typeof registered.getLyrics, 'function');
     const home = await registered.home({ pageId: 'home', cursor: null, limit: 30 });
     assert(home.nodes.some((item) => item.children?.some((child) => child.type === 'feed')));
+    const tabs = home.nodes.find((item) => item.id === 'home-tabs');
+    for (const [kind, label] of [['album', '专辑'], ['artist', '歌手']]) {
+      const tab = tabs?.options.slice(0, tabs.shortcuts).find((option) => option.label === label);
+      assert.equal(tab?.action.pageId, `${kind}s`);
+      const page = await registered.home({ pageId: tab.action.pageId, cursor: null, limit: 30 });
+      assert(page.nodes.some((item) => item.children?.some((child) =>
+        child.type === 'feed' && child.pageId === `${kind}-list`)));
+    }
   }
 });
 

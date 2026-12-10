@@ -1,7 +1,8 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
-const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-musicPages
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
@@ -175,8 +176,116 @@ async function fetchJson(net, url) {
   return data;
 }
 
+function createMusicPages(net, loadIndex) {
+  const { id, clean, countLabel, dateLabel, subtitle, rows, unique } = catalogMusic;
+  const root = 'https://app.c.nf.migu.cn';
+  const web = async (path) => (await fetchJson(net, `${root}/pc/bmw/${path}`)).data;
+  const albumApi = (path) => fetchJson(net, `${root}/MIGUM3.0/resource/album/${path}`);
+
+  // Other region lists can exceed the host's response limit. The server returns each category in one request.
+  const artistFilters = [
+    { id: 'huayu-nan', label: '华语男歌手' }, { id: 'huayu-nv', label: '华语女歌手' }, { id: 'huayu-group', label: '华语组合' },
+    { id: 'rihan-nan', label: '日韩男歌手' }, { id: 'rihan-nv', label: '日韩女歌手' }, { id: 'rihan-group', label: '日韩组合' },
+  ];
+  const mapAlbum = (row) => ({
+    // Digital releases use a different ID and detail contract.
+    id: String(row?.resType) === '0' ? id(row?.resId, /^[1-9]\d{0,14}$/) : '',
+    title: row?.txt, artworkUrl: httpsUrl(row?.img), subtitle: clean(row?.txt2).replace(/\|/g, '、'),
+  });
+  const mapArtist = (row) => ({ id: id(row?.resId), title: row?.txt, artworkUrl: httpsUrl(row?.img) });
+  const contents = (data) => rows(data?.contents, '咪咕目录列表格式已变化');
+  const children = (data) => contents(data).flatMap((section) => section?.contents ?? []);
+
+  function validate(key) {
+    if (!id(key)) throw new Error('咪咕目录 ID 无效');
+    return key;
+  }
+
+  const listArtists = memo(async (category) => {
+    if (!artistFilters.some(({ id }) => id === category)) throw new Error('咪咕歌手分类无效');
+    return unique(contents(await web(`singer-index/list/v1.0?tab=${category}`)).map(mapArtist));
+  }, artistFilters.length);
+  const loadReleases = memo(async () =>
+    unique(children((await loadIndex()).data).filter((row) => row?.view === 'ZJ-Album-Item').map(mapAlbum)), 1);
+  const loadAlbumSongs = memo(async (key) => {
+    const [albumId, page] = key.split(':');
+    return (await albumApi(`song/v2.0?albumId=${validate(albumId)}&pageNo=${page}&pageSize=24`)).data;
+  });
+  const loadArtistSongs = memo((key) => {
+    const [artistId, page] = key.split(':');
+    return web(`singer/song/v1.0?pageNo=${page}&singerId=${validate(artistId)}&type=1`);
+  });
+  const loadArtistReleases = memo((key) => {
+    const [artistId, page] = key.split(':');
+    return web(`singer/album/v1.0?pageNo=${page}&singerId=${validate(artistId)}`);
+  });
+
+  async function page({ selection, cursor, limit }, load, unpack) {
+    const [rawPage, rawStart] = String(cursor ?? '').split(':');
+    const current = offset(rawPage, 1);
+    const start = offset(rawStart);
+    const { items, more } = unpack(await load(`${validate(selection)}:${current}`));
+    const { items: visible, nextCursor } = slice(items, start, limit);
+    return {
+      items: visible,
+      nextCursor: nextCursor !== null ? `${current}:${nextCursor}` : more ? `${current + 1}:0` : null,
+    };
+  }
+
+  return catalogMusic.create({
+    albumLabel: '新碟', artistFilters, artistScope: '当前收录华语和日韩歌手。',
+    async albums({ cursor, limit }) {
+      return slice(await loadReleases(), offset(cursor), limit);
+    },
+    async artists({ selection, cursor, limit }) {
+      return slice(await listArtists(selection), offset(cursor), limit);
+    },
+    async album(key) {
+      const { data } = await albumApi(`v2.0?albumId=${validate(key)}`);
+      return {
+        id: id(data?.albumId), title: data?.title, artworkUrl: httpsUrl(data?.imgItems?.[0]?.img),
+        subtitle: subtitle(clean(data?.singer).replace(/\|/g, '、'), dateLabel(data?.publishDate), countLabel(data?.totalCount, '首歌曲')),
+        description: data?.summary,
+      };
+    },
+    async artist(key) {
+      const data = await web(`singer/info/v1.1?singerId=${validate(key)}`);
+      const items = children(data);
+      const entry = items.find((row) => row?.view === 'ZJ-SingerDetail-Item');
+      return {
+        ...mapArtist(entry),
+        id: id(clean(entry?.action).match(/[?&]id=(\d+)(?:&|$)/)?.[1]),
+        subtitle: subtitle(countLabel(items.find((row) => row?.action === 'song')?.txt2, '首歌曲'),
+          countLabel(items.find((row) => row?.action === 'album')?.txt2, '张专辑')),
+      };
+    },
+    albumTracks(input) {
+      return page(input, loadAlbumSongs, (data) => ({
+        items: rows(data?.songList, '咪咕专辑曲目格式已变化').map(mapSong).filter(Boolean),
+        more: data?.hasNext === true,
+      }));
+    },
+    artistTracks(input) {
+      return page(input, loadArtistSongs, (data) => ({
+        items: children(data).map((row) => mapSong(row?.songItem)).filter(Boolean),
+        more: Boolean(data?.header?.nextPageUrl),
+      }));
+    },
+    artistAlbums(input) {
+      return page(input, loadArtistReleases, (data) => ({
+        items: unique(contents(data).map(mapAlbum)),
+        more: Boolean(data?.header?.nextPageUrl),
+      }));
+    },
+  });
+}
+
 module.exports = definePlugin({
   setup({ catalog, net }) {
+    const loadIndex = memo(() => fetchJson(net,
+      'https://app.u.nf.migu.cn/pc/bmw/page-data/music-index-show/v2.0?templateVersion=1'), 1);
+    const musicPages = createMusicPages(net, loadIndex);
+    const { tabs: navTabs } = musicPages;
     const plaza = 'https://app.c.nf.migu.cn/pc/v1.0/template/musiclistplaza';
     const rankCache = new Map();
     const rankCacheTtl = 2 * 60_000;
@@ -257,10 +366,7 @@ module.exports = definePlugin({
     }
 
     const loadRecommendations = memo(async () => {
-      const data = await fetchJson(
-        net,
-        'https://app.u.nf.migu.cn/pc/bmw/page-data/music-index-show/v2.0?templateVersion=1'
-      );
+      const data = await loadIndex();
       const outer = data.data?.contents;
       if (!Array.isArray(outer)) throw new Error('咪咕推荐歌单暂不可用');
       const playlists = [];
@@ -330,6 +436,8 @@ module.exports = definePlugin({
       },
 
       async home({ pageId, selection, cursor, limit }) {
+        const music = musicPages.home({ pageId, selection, cursor, limit });
+        if (music) return music;
         switch (pageId) {
           case 'home': return { nodes: [
             navTabs('home'),

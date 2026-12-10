@@ -1,7 +1,8 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
-const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-musicPages
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
   'User-Agent': 'NoraMusic/0.1',
@@ -105,8 +106,8 @@ function mapSong(row) {
   };
 }
 
-async function fetchJson(net, url) {
-  const res = await net.request('api', { url, method: 'GET', headers: HEADERS });
+async function fetchJson(net, url, headers = HEADERS) {
+  const res = await net.request('api', { url, method: 'GET', headers });
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`酷我接口返回 HTTP ${res.status}`);
   }
@@ -138,8 +139,94 @@ function decodeLyrics(binary, body) {
   return catalogLyrics.lrc(binary.toUtf8(lyrics), undefined, decodeHtml);
 }
 
+function createMusicPages(net) {
+  const { id, countLabel, dateLabel, subtitle, rows, unique, settleInPairs } = catalogMusic;
+  const search = (params) => fetchJson(net, `https://search.kuwo.cn/r.s?${params}&format=json&encoding=utf8`);
+  const web = async (path) => {
+    const result = await fetchJson(net, `https://wapi.kuwo.cn/api/www/artist/${path}`, { ...HEADERS, Referer: 'https://www.kuwo.cn/' });
+    if (Number(result.code) !== 200 || !result.data) throw new Error('酷我歌手目录暂不可用');
+    return result.data;
+  };
+  const mapAlbum = (row) => ({
+    id: id(row?.albumid), title: decodeHtml(row?.album ?? row?.name), artworkUrl: httpsUrl(row?.pic),
+    date: dateLabel(row?.releaseDate ?? row?.pub),
+    subtitle: subtitle(decodeHtml(row?.artist), dateLabel(row?.releaseDate ?? row?.pub)),
+    description: decodeHtml(row?.info),
+  });
+  const mapArtist = (row) => ({
+    id: id(row?.id), title: decodeHtml(row?.name), artworkUrl: httpsUrl(row?.hts_pic ?? row?.pic300 ?? row?.pic),
+    subtitle: subtitle(countLabel(row?.musicNum ?? row?.musicnum, '首歌曲'), countLabel(row?.albumNum ?? row?.albumnum, '张专辑')),
+    description: decodeHtml(row?.desc),
+  });
+
+  function validate(key) {
+    if (!id(key)) throw new Error('酷我目录 ID 无效');
+    return key;
+  }
+
+  function page(items, map, current, limit, total, firstPage = 1) {
+    return {
+      items: items.map(map).filter(Boolean),
+      nextCursor: items.length && (current - firstPage + 1) * limit < Number(total) ? String(current + 1) : null,
+    };
+  }
+
+  const loadAlbum = memo(async (key) => {
+    const [albumId, current, limit] = key.split(':');
+    const data = await search(`stype=albuminfo&albumid=${validate(albumId)}&pn=${current}&rn=${limit}&alflac=1&pcmp4=1`);
+    if (id(data.albumid) !== albumId) throw new Error('未找到对应的酷我专辑');
+    return data;
+  });
+  const loadPopularAlbums = memo(async () => {
+    const { artistList } = await web('artistInfo?category=0&pn=1&rn=5');
+    const artists = rows(artistList, '酷我歌手列表格式已变化').map(mapArtist).filter((item) => item.id).slice(0, 5);
+    const results = await settleInPairs(artists, async ({ id }) => {
+      const data = await web(`artistAlbum?artistid=${id}&pn=1&rn=8`);
+      return rows(data.albumList, '酷我歌手专辑格式已变化').map(mapAlbum);
+    });
+    const available = results.filter((r) => r.status === 'fulfilled');
+    if (artists.length && !available.length) throw results[0].reason;
+    return unique(available.flatMap((r) => r.value)).sort((a, b) => b.date.localeCompare(a.date));
+  }, 1);
+
+  return catalogMusic.create({
+    albumLabel: '热门歌手专辑',
+    async albums({ cursor, limit }) {
+      return slice(await loadPopularAlbums(), offset(cursor), limit);
+    },
+    async artists({ cursor, limit }) {
+      const current = offset(cursor, 1);
+      const data = await web(`artistInfo?category=0&pn=${current}&rn=${limit}`);
+      return page(rows(data.artistList, '酷我歌手列表格式已变化'), mapArtist, current, limit, data.total);
+    },
+    async album(key) {
+      return mapAlbum(await loadAlbum(`${validate(key)}:0:24`));
+    },
+    async artist(key) {
+      return mapArtist(await search(`stype=artistinfo&artistid=${validate(key)}`));
+    },
+    async albumTracks({ selection, cursor, limit }) {
+      const current = offset(cursor);
+      const data = await loadAlbum(`${validate(selection)}:${current}:${limit}`);
+      return page(rows(data.musiclist, '酷我专辑曲目格式已变化'), mapSong, current, limit, data.songnum, 0);
+    },
+    async artistTracks({ selection, cursor, limit }) {
+      const current = offset(cursor);
+      const data = await search(`stype=artist2music&artistid=${validate(selection)}&pn=${current}&rn=${limit}&pcmp4=1`);
+      return page(rows(data.musiclist, '酷我歌手歌曲格式已变化'), mapSong, current, limit, data.total, 0);
+    },
+    async artistAlbums({ selection, cursor, limit }) {
+      const current = offset(cursor, 1);
+      const data = await web(`artistAlbum?artistid=${validate(selection)}&pn=${current}&rn=${limit}`);
+      return page(rows(data.albumList, '酷我歌手专辑格式已变化'), mapAlbum, current, limit, data.total);
+    },
+  });
+}
+
 module.exports = definePlugin({
   setup({ catalog, net, binary }) {
+    const musicPages = createMusicPages(net);
+    const { tabs: navTabs } = musicPages;
     const classify = 'https://wapi.kuwo.cn/api/pc/classify/playlist';
     const tagParams = 'cmd=rcm_keyword_playlist&user=0&prod=kwplayer_pc_9.0.5.0&vipver=9.0.5.0&source=kwplayer_pc_9.0.5.0&loginUid=0&loginSid=0';
 
@@ -281,6 +368,8 @@ module.exports = definePlugin({
       },
 
       async home({ pageId, selection, cursor, limit }) {
+        const music = musicPages.home({ pageId, selection, cursor, limit });
+        if (music) return music;
         switch (pageId) {
           case 'home': return { nodes: [
             navTabs('home'),

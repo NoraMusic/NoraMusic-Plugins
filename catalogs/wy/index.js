@@ -1,7 +1,8 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
-const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
+// @nora-sdk-musicPages
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
@@ -122,8 +123,85 @@ async function fetchSongDetails(net, ids) {
   return songs.map(mapTrack).filter(Boolean);
 }
 
+function createMusicPages(net) {
+  const { id, credits, countLabel, dateLabel, subtitle, rows } = catalogMusic;
+  const api = (path) => fetchJson(net, `https://music.163.com/api/${path}`);
+  const artistFilters = [
+    { id: '7-1', label: '华语男歌手' }, { id: '7-2', label: '华语女歌手' }, { id: '7-3', label: '华语组合' },
+    { id: '96-1', label: '欧美男歌手' }, { id: '96-2', label: '欧美女歌手' }, { id: '96-3', label: '欧美组合' },
+    { id: '8-1', label: '日本男歌手' }, { id: '8-2', label: '日本女歌手' }, { id: '8-3', label: '日本组合' },
+    { id: '16-1', label: '韩国男歌手' }, { id: '16-2', label: '韩国女歌手' }, { id: '16-3', label: '韩国组合' },
+  ];
+  const mapAlbum = (row) => {
+    const date = dateLabel(row?.publishTime);
+    const upcoming = date && date > dateLabel(Date.now() + 8 * 3600_000);
+    return {
+      id: id(row?.id), title: row?.name, artworkUrl: pickCover(row), description: row?.description ?? row?.briefDesc,
+      subtitle: subtitle(credits(row?.artists) || row?.artist?.name, date, upcoming && '待发行'),
+    };
+  };
+  const mapArtist = (row) => ({
+    id: id(row?.id), title: row?.name, artworkUrl: httpsUrl(row?.img1v1Url) || httpsUrl(row?.picUrl),
+    description: row?.briefDesc, subtitle: subtitle(countLabel(row?.musicSize, '首歌曲'), countLabel(row?.albumSize, '张专辑')),
+  });
+  const loadAlbum = memo(async (key) => {
+    if (!id(key)) throw new Error('网易云专辑 ID 无效');
+    const result = await api(`v1/album/${key}`);
+    if (id(result.album?.id) !== key) throw new Error('未找到对应的网易云专辑');
+    return result;
+  });
+  function paged(items, map, start, more) {
+    return { items: items.map(map).filter(Boolean), nextCursor: items.length && more ? String(start + items.length) : null };
+  }
+
+  return catalogMusic.create({
+    albumLabel: '新碟', artistFilters,
+    async albums({ cursor, limit }) {
+      const start = readOffset(cursor);
+      const data = await api(`album/new?area=ALL&limit=${limit}&offset=${start}&total=true`);
+      const items = rows(data.albums, '网易云专辑列表格式已变化');
+      return paged(items, mapAlbum, start, start + items.length < Number(data.total));
+    },
+    async artists({ selection, cursor, limit }) {
+      if (!artistFilters.some((filter) => filter.id === selection)) throw new Error('网易云歌手分类无效');
+      const [area, type] = selection.split('-');
+      const start = readOffset(cursor);
+      const data = await api(`artist/list?area=${area}&type=${type}&offset=${start}&limit=${limit}&total=true`);
+      return paged(rows(data.artists, '网易云歌手列表格式已变化'), mapArtist, start, data.more === true);
+    },
+    async album(key) {
+      const data = await loadAlbum(key);
+      return mapAlbum(data.album);
+    },
+    async artist(key) {
+      if (!id(key)) throw new Error('网易云歌手 ID 无效');
+      const data = await api(`artist/albums/${key}?offset=0&limit=1&total=true`);
+      return mapArtist(data.artist);
+    },
+    async albumTracks({ selection, cursor, limit }) {
+      const data = await loadAlbum(selection);
+      // The detail response already returns tracks in disc and track order.
+      return slice(rows(data.songs, '网易云专辑曲目格式已变化').map(mapTrack).filter(Boolean), readOffset(cursor), limit);
+    },
+    async artistTracks({ selection, cursor, limit }) {
+      if (!id(selection)) throw new Error('网易云歌手 ID 无效');
+      const start = readOffset(cursor);
+      const data = await api(`v1/artist/songs?id=${selection}&offset=${start}&limit=${limit}&order=hot&total=true`);
+      return paged(rows(data.songs, '网易云歌手歌曲格式已变化'), mapTrack, start, data.more === true);
+    },
+    async artistAlbums({ selection, cursor, limit }) {
+      if (!id(selection)) throw new Error('网易云歌手 ID 无效');
+      const start = readOffset(cursor);
+      const data = await api(`artist/albums/${selection}?offset=${start}&limit=${limit}&total=true`);
+      return paged(rows(data.hotAlbums, '网易云歌手专辑格式已变化'), mapAlbum, start, data.more === true);
+    },
+  });
+}
+
 module.exports = definePlugin({
   setup({ catalog, net }) {
+    const musicPages = createMusicPages(net);
+    const { tabs: navTabs } = musicPages;
     const playlistCache = new Map();
     const playlistCacheTtl = 3 * 60_000;
 
@@ -251,6 +329,8 @@ module.exports = definePlugin({
       },
 
       async home({ pageId, selection, cursor, limit }) {
+        const music = musicPages.home({ pageId, selection, cursor, limit });
+        if (music) return music;
         switch (pageId) {
           case 'home': return { nodes: [
             navTabs('home'),

@@ -1,7 +1,8 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
-const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
+// @nora-sdk-musicPages
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset: readOffset, size: pageSize, slice, memo } = catalogHome;
 
 const HEADERS = {
   Accept: 'application/json',
@@ -88,11 +89,116 @@ async function fetchJson(net, url, options = {}) {
   return data;
 }
 
+function createMusicPages(musicu) {
+  const { id, credits, dateLabel, subtitle, rows } = catalogMusic;
+  const mid = (value) => id(value, /^[a-zA-Z0-9]{14}$/);
+  const artistMeta = new Map();
+  const rpc = async (module, method, param) => {
+    const { result } = await musicu({ comm: { ct: 24, cv: 0 }, result: { module, method, param } });
+    if (Number(result?.code) !== 0 || !result.data) throw new Error('QQ 音乐目录暂不可用');
+    return result.data;
+  };
+  const albumInfo = (row, credit) => {
+    const key = mid(row?.albumMid ?? row?.album_mid);
+    return {
+      id: key, title: row?.albumName ?? row?.album_name, artworkUrl: albumCover(key), description: row?.desc,
+      subtitle: subtitle(credit || row?.singerName || credits(row?.singers), dateLabel(row?.publishDate ?? row?.public_time)),
+    };
+  };
+  const artistInfo = (row) => {
+    const key = mid(row?.singer_mid ?? row?.mid);
+    return {
+      id: key, title: row?.singer_name ?? row?.name,
+      artworkUrl: httpsUrl(row?.singer_pic) || (key ? `https://y.gtimg.cn/music/photo_new/T001R300x300M000${key}.webp` : undefined),
+    };
+  };
+  const song = (row) => row?.songInfo ?? row?.song_info ?? row;
+
+  function windowPage(source, map, start, origin, limit, total) {
+    const items = source.slice(start - origin, start - origin + limit);
+    const next = start + items.length;
+    return { items: items.map((row) => map(row)).filter(Boolean), nextCursor: items.length && next < Number(total) ? String(next) : null };
+  }
+
+  function valid(key) {
+    if (!mid(key)) throw new Error('QQ 音乐目录 ID 无效');
+    return key;
+  }
+
+  const loadArtistSongs = (key, start, limit) => rpc('musichall.song_list_server', 'GetSingerSongList', {
+    singerMid: valid(key), begin: start, num: limit, order: 1,
+  });
+  const loadDirectory = memo(async (origin) => {
+    return rpc('music.musichallSinger.SingerList', 'GetSingerListIndex', {
+      area: -100, sex: -100, genre: -100, index: -100, sin: origin, cur_page: origin / 80 + 1,
+    });
+  });
+  const loadArtistAlbums = memo(async (key) => {
+    const [artistMid, start] = key.split(':');
+    return rpc('music.musichallAlbum.AlbumListServer', 'GetAlbumList', {
+      singerMid: valid(artistMid), begin: Number(start), number: 30, order: 1,
+    });
+  });
+
+  return catalogMusic.create({
+    albumLabel: '专辑库',
+    async albums({ cursor, limit }) {
+      const start = readOffset(cursor);
+      const data = await rpc('music.web_album_library', 'get_album_by_tags', {
+        area: 0, company: -1, genre: -1, type: -1, year: -1, sort: 1, get_tags: 0, sin: start, num: limit, click_albumid: 0,
+      });
+      return windowPage(rows(data.list, 'QQ 音乐专辑库格式已变化'), albumInfo, start, start, limit, data.total);
+    },
+    async artists({ cursor, limit }) {
+      const start = readOffset(cursor);
+      const origin = Math.floor(start / 80) * 80;
+      const data = await loadDirectory(origin);
+      return windowPage(rows(data.singerlist, 'QQ 音乐歌手列表格式已变化'), (row) => {
+        const item = artistInfo(row);
+        if (item.id && item.title) artistMeta.set(item.id, item);
+        if (artistMeta.size > 320) artistMeta.delete(artistMeta.keys().next().value);
+        return item;
+      }, start, origin, limit, data.total);
+    },
+    async album(key) {
+      const data = await rpc('music.musichallAlbum.AlbumInfoServer', 'GetAlbumDetail', { albumMid: valid(key) });
+      return albumInfo(data.basicInfo, credits(data.singer?.singerList));
+    },
+    async artist(key) {
+      valid(key);
+      if (artistMeta.has(key)) return artistMeta.get(key);
+      const data = await loadArtistSongs(key, 0, 4);
+      const credits = rows(data.songList, 'QQ 音乐歌手歌曲格式已变化').flatMap((row) => song(row)?.singer ?? []);
+      return artistInfo(credits.find((row) => mid(row?.mid) === key));
+    },
+    async albumTracks({ selection, cursor, limit }) {
+      const start = readOffset(cursor);
+      const data = await rpc('music.musichallAlbum.AlbumSongList', 'GetAlbumSongList', {
+        albumMid: valid(selection), begin: start, num: limit, order: 2,
+      });
+      return windowPage(rows(data.songList, 'QQ 音乐专辑曲目格式已变化'), (row) => mapSong(song(row), true), start, start, limit, data.totalNum);
+    },
+    async artistTracks({ selection, cursor, limit }) {
+      const start = readOffset(cursor);
+      const data = await loadArtistSongs(selection, start, limit);
+      return windowPage(rows(data.songList, 'QQ 音乐歌手歌曲格式已变化'), (row) => mapSong(song(row), true), start, start, limit, data.totalNum);
+    },
+    async artistAlbums({ selection, cursor, limit }) {
+      const start = readOffset(cursor);
+      const origin = Math.floor(start / 30) * 30;
+      const data = await loadArtistAlbums(`${valid(selection)}:${origin}`);
+      return windowPage(rows(data.albumList, 'QQ 音乐歌手专辑格式已变化'), albumInfo, start, origin, limit, data.total);
+    },
+  });
+}
+
 module.exports = definePlugin({
   setup({ catalog, net, binary }) {
     function musicu(payload) {
       return fetchJson(net, `https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(JSON.stringify(payload))}`);
     }
+    const musicPages = createMusicPages(musicu);
+    const { tabs: navTabs } = musicPages;
 
     const loadLegacyPlaylist = memo(async (id) => {
       const data = await fetchJson(
@@ -312,6 +418,8 @@ module.exports = definePlugin({
       },
 
       async home({ pageId, selection, cursor, limit }) {
+        const music = musicPages.home({ pageId, selection, cursor, limit });
+        if (music) return music;
         switch (pageId) {
           case 'home': return { nodes: [
             navTabs('home'),

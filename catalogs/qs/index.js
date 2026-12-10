@@ -1,7 +1,8 @@
 // @nora-sdk-home
 // @nora-sdk-lyrics
 // @nora-sdk-playlistRef
-const { button, feed, section, group, choices, navTabs, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
+// @nora-sdk-musicPages
+const { button, feed, section, group, choices, roamMoods, pickRoamTracks, listPage, offset, size, slice, memo } = catalogHome;
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0',
@@ -157,6 +158,108 @@ function qishuiLyrics(raw) {
   return lines.length ? lines.sort((a, b) => a.startMs - b.startMs) : catalogLyrics.lrc(raw);
 }
 
+function chartEntry(raw) {
+  const { id, dateLabel, subtitle } = catalogMusic;
+  const track = mapTrack(raw);
+  if (!track) return null;
+  const albumId = id(raw.album?.id);
+  return {
+    track,
+    album: albumId && {
+      id: albumId, title: raw.album.name, artworkUrl: resolveCover(raw.album.url_cover) || track.artworkUrl,
+      subtitle: subtitle(track.artists.join('、'), dateLabel(Number(raw.album.release_date) * 1000)),
+    },
+    artists: (Array.isArray(raw.artists) ? raw.artists : []).flatMap((artist) => {
+      const key = id(artist?.id);
+      const title = artist?.name || artist?.simple_display_name;
+      if (!key || !title) return [];
+      return [{
+        id: key, title,
+        artworkUrl: resolveCover(artist.url_avatar) || resolveCover(artist.user_info?.medium_avatar_url),
+      }];
+    }),
+  };
+}
+
+function createMusicPages(fetchChartDetail, loadTrackPage) {
+  const { countLabel, unique, settleInPairs } = catalogMusic;
+  const loadIndex = memo(async () => {
+    const results = await settleInPairs(QS_CHARTS, ({ id }) => fetchChartDetail(id));
+    const albums = new Map();
+    const artists = new Map();
+    function add(collection, item, track, album) {
+      if (!item?.title) return;
+      if (!collection.has(item.id)) collection.set(item.id, { item, tracks: new Map(), albums: new Map() });
+      const entry = collection.get(item.id);
+      entry.tracks.set(track.trackId, track);
+      if (album?.title) entry.albums.set(album.id, album);
+    }
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      for (const { track, album, artists: credits } of result.value.entries) {
+        add(albums, album, track);
+        for (const artist of credits) add(artists, artist, track, album);
+      }
+    }
+    if (results.every(({ status }) => status === 'rejected')) throw results[0].reason;
+    return { albums, artists };
+  }, 1);
+
+  async function entry(type, selection) {
+    const item = (await loadIndex())[type].get(selection);
+    if (!item) throw new Error('该条目暂未收录在汽水榜单中。');
+    return item;
+  }
+
+  const related = memo(async (key) => {
+    const { tracks } = await entry('artists', key);
+    const rankedTracks = [...tracks.values()];
+    const reference = rankedTracks[0].trackId;
+    const page = await loadTrackPage(reference).catch(() => null);
+    const trackPage = page?.seo_track;
+    const matches = trackPage?.track?.id === reference && Array.isArray(trackPage.artist_tracks)
+      ? trackPage.artist_tracks.flatMap((row) => {
+        const raw = row?.track ?? row;
+        if (!Array.isArray(raw?.artists) || !raw.artists.some((artist) => artist?.id === key)) return [];
+        const track = mapTrack(raw);
+        return track ? [track] : [];
+      }) : [];
+    return unique([...rankedTracks, ...matches], 'trackId');
+  });
+
+  return catalogMusic.create({
+    albumLabel: '榜单专辑', artistLabel: '榜单歌手',
+    albumTrackLabel: '榜单收录曲目', artistTrackLabel: '榜单与相关作品', artistAlbumLabel: '榜单收录专辑',
+    async albums({ cursor, limit }) {
+      const { albums } = await loadIndex();
+      return slice([...albums.values()].map(({ item }) => item), offset(cursor), limit);
+    },
+    async artists({ cursor, limit }) {
+      const { artists } = await loadIndex();
+      const items = [...artists.values()].map(({ item, tracks }) => ({
+        ...item, subtitle: countLabel(tracks.size, '首上榜歌曲'),
+      }));
+      return slice(items, offset(cursor), limit);
+    },
+    async album(key) {
+      return (await entry('albums', key)).item;
+    },
+    async artist(key) {
+      const { item, tracks } = await entry('artists', key);
+      return { ...item, subtitle: countLabel(tracks.size, '首上榜歌曲') };
+    },
+    async albumTracks({ selection, cursor, limit }) {
+      return slice([...(await entry('albums', selection)).tracks.values()], offset(cursor), limit);
+    },
+    async artistTracks({ selection, cursor, limit }) {
+      return slice(await related(selection), offset(cursor), limit);
+    },
+    async artistAlbums({ selection, cursor, limit }) {
+      return slice([...(await entry('artists', selection)).albums.values()], offset(cursor), limit);
+    },
+  });
+}
+
 module.exports = definePlugin({
   setup({ catalog, net }) {
     const chartCache = new Map();
@@ -178,7 +281,8 @@ module.exports = definePlugin({
       if (String(chart?.id) !== id || !Array.isArray(chart.track_ranks)) throw new Error('未找到汽水榜单');
       const chartMeta = QS_CHARTS.find((rank) => rank.id === id);
       const ranks = chart.track_ranks;
-      const tracks = ranks.map((r) => mapTrack(r && r.track)).filter(Boolean);
+      const entries = ranks.map((r) => chartEntry(r?.track)).filter(Boolean);
+      const tracks = entries.map(({ track }) => track);
       const style = chart.style || {};
       const playlist = {
         playlistId: `chart-${id}`,
@@ -190,12 +294,16 @@ module.exports = definePlugin({
         artworkUrl: resolveCover(style.bg_url) || tracks[0]?.artworkUrl,
         rankGroup: chartMeta?.group,
       };
-      const result = { playlist, tracks, expiresAt: Date.now() + chartCacheTtl };
+      const result = { playlist, tracks, entries, expiresAt: Date.now() + chartCacheTtl };
       chartCache.delete(id);
       chartCache.set(id, result);
       while (chartCache.size > 8) chartCache.delete(chartCache.keys().next().value);
       return result;
     }
+    const loadTrackPage = (key) => fetchJson(net,
+      `https://beta-luna.douyin.com/luna/h5/seo_track?device_platform=web&track_id=${encodeURIComponent(key)}`);
+    const musicPages = createMusicPages(fetchChartDetail, loadTrackPage);
+    const { tabs: navTabs } = musicPages;
 
     const loadDiscoverPlaylists = memo(async (categoryId) => {
       if (categoryId && !PLAYLIST_CATEGORIES.some(({ id }) => id === categoryId)) throw new Error('汽水歌单分类无效');
@@ -280,6 +388,8 @@ module.exports = definePlugin({
       },
 
       async home({ pageId, selection, cursor, limit }) {
+        const music = musicPages.home({ pageId, selection, cursor, limit });
+        if (music) return music;
         switch (pageId) {
           case 'home': return { nodes: [
             navTabs('home'),
