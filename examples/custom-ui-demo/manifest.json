@@ -5,8 +5,8 @@
   "publisherId": "com.noramusic.examples",
   "name": "自定义主页示例",
   "description": "演示插件完全自主控制主页 HTML/CSS/JS，并通过 window.nora 调用桌面端播放、收藏与加入歌单能力。",
-  "version": "1.0.0",
-  "minAppVersion": "0.1.5",
+  "version": "0.0.1",
+  "minAppVersion": "0.0.1",
   "kind": "catalog",
   "entry": "index.js",
   "ui": {
