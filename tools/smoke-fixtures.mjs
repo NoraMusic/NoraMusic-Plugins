@@ -90,6 +90,7 @@ const neverReady = {
 const lxExample = await readFile(join(examples, 'lx/nora-sample.js'), 'utf8');
 const [importer, ceru] = sourcePackages;
 const legacyLx = {
+  ...importer,
   manifest: {
     ...importer.manifest, version: '1.0.0', minAppVersion: '0.1.0',
     source: { protocol: 'lx', platforms: { kw: ['128k'], tx: ['128k'] }, mediaPermission: 'media.read' },
@@ -150,6 +151,7 @@ function withSampleLookup(source) {
     origins: ['https://raw.githubusercontent.com'], reason: '测试受权限约束的解址请求。',
   };
   return {
+    ...source,
     manifest: { ...source.manifest, permissions: [...source.manifest.permissions, permission] },
     source: source.source.replace('resolve(ref, quality)', 'async resolve(ref, quality)')
       .replace('return { ok: true, url: media,', `const response = await ctx.http.request({
@@ -185,6 +187,7 @@ async function stageOfficialReleases(sources) {
   const rejected = sources.filter(({ manifest }) => manifest.kind === 'source').map((source) => {
     const [major, minor, patch] = source.manifest.version.split('.').map(Number);
     return pack({
+      ...source,
       manifest: { ...source.manifest, version: `${major}.${minor}.${patch + 1}` },
       source: source.manifest.source.protocol === 'lx'
         ? "lx.on(lx.EVENT_NAMES.request, () => { throw Error('Missing LX initialization'); });"
@@ -196,6 +199,7 @@ async function stageOfficialReleases(sources) {
     const isSource = source.manifest.kind === 'source';
     const increment = isSource ? 2 : 1;
     return pack({
+      ...source,
       manifest: { ...source.manifest, version: `${major}.${minor}.${patch + increment}` },
       source: isSource ? source.source.replace('/demo-media/tone.wav', '/demo-media/tone-alternate.wav') : source.source,
     }, officialKey);
@@ -205,7 +209,7 @@ async function stageOfficialReleases(sources) {
     rejected.map((artifact) => registryEntry(artifact, `${releases}official-preview-rejected/`)));
   const updated = mergeRegistry(incompatible,
     next.map((artifact) => registryEntry(artifact, `${releases}official-preview-update/`)));
-  const importRelease = pack(importer, officialKey);
+  const importRelease = pack({ ...importer, manifest: { ...importer.manifest, version: '1.1.0' } }, officialKey);
   const importerIndex = mergeRegistry(updated, [registryEntry(importRelease, `${releases}official-preview-importer/`)]);
   const publisher = publisherRecord(studio.manifest.publisherId, 'NoraMusic official store preview', officialKey);
   const emptyIndex = join(destination, 'official-preview-baseline.json');

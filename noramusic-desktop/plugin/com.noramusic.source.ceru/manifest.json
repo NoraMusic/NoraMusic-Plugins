@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "com.noramusic.source.ceru",
+  "app_id": "noramusic-desktop",
+  "scope": "app_exclusive",
+  "category": "plugin",
+  "name": "澜音音源",
+  "version": "0.0.1",
+  "author": "NoraMusic",
+  "description": "使用澜音 v3 music.resolve@1 协议播放 NoraMusic 示例曲目。",
+  "platforms": [
+    "windows",
+    "macos",
+    "linux"
+  ],
+  "tags": [
+    "source",
+    "ceru-v3"
+  ],
+  "compatibility": {
+    "min_app_version": "0.0.1",
+    "max_app_version": null
+  },
+  "preview": {
+    "icon": "radio"
+  },
+  "artifact": {
+    "file": "com.noramusic.source.ceru-0.0.1.nmp",
+    "size_bytes": 2973,
+    "sha256": "f0a0f7b9199a89b59b7da9bb1b36be1581c64ac1b7b9bc83de75a7da43ea219c"
+  },
+  "payload": {
+    "runtime": "js-sandbox",
+    "entry": "index.js",
+    "hooks": [
+      "music_source"
+    ],
+    "permissions": [
+      {
+        "key": "media.read",
+        "name": "net.https",
+        "required": true,
+        "origins": [
+          "https://raw.githubusercontent.com"
+        ],
+        "reason": "获取 NoraMusic 示例曲目的音频。"
+      }
+    ],
+    "kind": "source",
+    "publisher": "com.noramusic.examples"
+  },
+  "updated_at": "2026-12-13T08:42:01.054Z"
+}

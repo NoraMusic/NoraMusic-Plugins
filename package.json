@@ -5,6 +5,7 @@
   "engines": { "node": ">=22.12" },
   "scripts": {
     "build:examples": "node tools/examples.mjs",
+    "export:shiphub": "node tools/export-shiphub.mjs",
     "test": "node --test"
   },
   "devDependencies": {

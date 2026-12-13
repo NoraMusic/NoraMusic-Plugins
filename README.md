@@ -13,7 +13,7 @@
 | `examples/lx/nora-sample.js` | 旧版联调脚本。测试从此文件生成 LX 播放样本。 |
 | `examples/demo-media` | 合成 WAV 和 PNG 封面，可用 `node tools/demo-media.mjs` 重新生成。 |
 | `sdk/v1.d.ts` | Nora Plugin API v1 的 TypeScript 声明。 |
-| `registry.json` | 官方商店预留的 v1 索引，正式签名包发布后填充。 |
+| `registry.json` | NoraMusic 插件商店的 v1 索引，记录已收录的版本、图标和包信息。 |
 
 ## 本地打包和试用
 
@@ -151,3 +151,25 @@ node tools/plugin.mjs verify-release --index dist/release/registry.json --agains
 ```
 
 下载校验通过后，用新索引更新 `main` 根目录。修复已发布的包时递增版本。
+
+## 发布到 ShipHub
+
+运行下列命令，为 ShipHub 后端 `https://shiphub.zabox.top` 的 `noramusic-desktop` 应用生成并校验 Asset Registry v1 资源。
+
+```powershell
+npm run export:shiphub
+npm run export:shiphub -- --verify
+```
+
+导出器合并 `registry.json`、`catalogs/*`、`sources/luoxue` 和 `sources/ceru`，按 SemVer 为每个插件选取最新版本。默认输出到仓库根目录的 `noramusic-desktop/plugin/<插件 ID>/`。每个目录包含 `manifest.json` 和 `<插件 ID>-<版本>.nmp`，重新导出会清理该目录里的旧 `.nmp`。清单会保留索引中的 SVG 图标，并记录成品的精确字节数和 SHA-256。
+
+`--key <私钥路径>` 可指定 Ed25519 签名私钥，省略时读取 `NORA_PLUGIN_SIGNING_KEY`。两者都未设置时，优先复用 `packages/` 中同版本的成品，缺少成品时使用同版本源码打包为无签名 `.nmp`。复用成品时，插件元数据取自包内清单。
+
+可用 `--app-id` 和 `--out` 指定应用 ID 和输出根目录。校验时使用与导出相同的应用 ID 和输出目录。
+
+```powershell
+node tools/export-shiphub.mjs --app-id noramusic-desktop --out dist/shiphub --key path/to/ed25519.pem
+node tools/export-shiphub.mjs --app-id noramusic-desktop --out dist/shiphub --verify
+```
+
+`--verify` 在本地检查目录与清单是否一致、字段是否合法，以及成品的字节数和 SHA-256 是否匹配。校验通过后，将完整的 `noramusic-desktop/` 目录交给 ShipHub 的资源导入流程，保留插件清单与 `.nmp` 的相对位置。

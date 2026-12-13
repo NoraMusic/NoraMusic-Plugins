@@ -1,9 +1,14 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { json, loadSigningKey, mergeRegistry, pack, publisherRecord, readSource, registryEntry } from './nmp.mjs';
 import { verifyRelease } from './verify-release.mjs';
+
+export async function packPlugin({ plugin, key, defaultMinAppVersion }) {
+  return pack(await readSource(plugin, { defaultMinAppVersion }), key && await loadSigningKey(key));
+}
 
 const commands = {
   validate: ['plugin'],
@@ -12,8 +17,7 @@ const commands = {
   release: ['plugin', 'key', 'base-url', 'out'],
   'verify-release': ['index', 'against', 'publishers'],
 };
-const [command, ...args] = process.argv.slice(2);
-try {
+async function main([command, ...args]) {
   if (!Object.hasOwn(commands, command)) throw new Error('Use validate, pack, keygen, release or verify-release');
   const flags = [...new Set([...commands[command], ...(command === 'pack' ? ['key'] : []), ...(command === 'release' ? ['index'] : [])])];
   const options = Object.fromEntries(flags.map((flag) =>
@@ -23,10 +27,10 @@ try {
   for (const flag of commands[command]) if (!values[flag]) throw new Error(`Missing --${flag}`);
 
   if (command === 'validate') {
-    const artifact = pack(await readSource(values.plugin));
+    const artifact = await packPlugin(values);
     console.log(`${artifact.manifest.id} ${artifact.manifest.version} is valid`);
   } else if (command === 'pack') {
-    const artifact = pack(await readSource(values.plugin), values.key && await loadSigningKey(values.key));
+    const artifact = await packPlugin(values);
     await mkdir(dirname(resolve(values.out)), { recursive: true });
     await writeFile(values.out, artifact.bytes);
     console.log(`${artifact.sha256}  ${values.out}`);
@@ -64,7 +68,11 @@ try {
     await writeFile(join(destination, 'registry.json'), json(registry));
     console.log(`Staged ${artifacts.length} signed package(s) in ${destination}`);
   }
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }

@@ -33,8 +33,9 @@ Thumbs.db
 .cache/
 .tmp/
 
-# Generated plugin output stays untracked. Official packages go in packages/.
+# Keep generated packages untracked outside the official and ShipHub release directories.
 *.nmp
 !/packages/*.nmp
+!/noramusic-desktop/plugin/*/*.nmp
 coverage/
 .npm-cache/

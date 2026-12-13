@@ -34,10 +34,13 @@ const unique = (values) => new Set(values).size === values.length;
 const list = (items, max, check) => Array.isArray(items) && items.length > 0 && items.length <= max && items.every(check);
 const stable = (value) => typeof value === 'string' && stableVersion.test(value);
 
-export async function readSource(folder) {
+export async function readSource(folder, { defaultMinAppVersion } = {}) {
   const root = await realpath(folder);
   const manifestFile = await readInput(root, 'manifest.json', 64 * 1024);
   const manifest = JSON.parse(utf8.decode(manifestFile));
+  if (manifest && typeof manifest === 'object' && manifest.minAppVersion === undefined && defaultMinAppVersion !== undefined) {
+    manifest.minAppVersion = defaultMinAppVersion;
+  }
   validateManifest(manifest);
   const entry = utf8.decode(await readInput(root, manifest.entry, 4 * 1024 * 1024));
   const markers = manifest.kind === 'catalog' ? entry.split(/\r?\n/, 6) : [];
@@ -154,7 +157,7 @@ export function verifyReleaseArtifact(bytes, entry, publishers) {
   if (publisher?.publisherId !== entry.publisherId) {
     throw new Error(`Package publisher is not in the desktop public records: ${label}`);
   }
-  const files = readPackedFiles(bytes);
+  const files = readPackedFiles(bytes, 3, 4);
   const manifestBytes = files.get('manifest.json');
   const signatureBytes = files.get('signature.json');
   if (!manifestBytes || manifestBytes.length > 64 * 1024 || !signatureBytes || signatureBytes.length > 4096) {
@@ -184,6 +187,15 @@ export function verifyReleaseArtifact(bytes, entry, publishers) {
     || !verify(null, signaturePayload([...files]), publisher.publicKey, signed)) {
     throw new Error(`Invalid .nmp signature: ${label}`);
   }
+}
+
+export function readPackageManifest(bytes) {
+  const files = readPackedFiles(bytes, 2, 5);
+  const metadata = files.get('manifest.json');
+  if (!metadata?.length || metadata.length > 64 * 1024) throw new Error('Missing or oversized .nmp manifest');
+  const manifest = JSON.parse(utf8.decode(metadata));
+  if (!files.get(manifest?.entry)?.length) throw new Error('Missing .nmp entry script');
+  return manifest;
 }
 
 export function registryEntry(artifact, baseUrl) {
@@ -246,7 +258,7 @@ function validateManifest(value) {
     || value.description !== undefined && (typeof value.description !== 'string' || value.description.length > 1000)
     || !stable(value.version) || !stable(value.minAppVersion)
     || !Number.isSafeInteger(value.storageSchemaVersion) || value.storageSchemaVersion < 0
-    || !validPath(value.entry) || !value.entry.endsWith('.js')
+    || !isPluginEntry(value.entry)
     || value.icon !== undefined && !isSafeIconRef(value.icon)
     || value.ui !== undefined && !isSafeUiDeclaration(value.ui)) {
     throw new Error('Invalid .nmp v1 manifest');
@@ -259,7 +271,15 @@ function validateManifest(value) {
     || !unique(value.providers.map(({ key }) => key)))) {
     throw new Error('Invalid or duplicate Provider declaration');
   }
-  if (value.permissions !== undefined && (!list(value.permissions, 32, (permission) => permission
+  if (value.permissions !== undefined && !isPluginPermissionList(value.permissions)) {
+    throw new Error('Invalid or duplicate HTTPS permission');
+  }
+  if (value.kind === 'source') validateSourceManifest(value);
+  else if (value.source !== undefined) throw new Error('Only source packages declare a resolver');
+}
+
+export function isPluginPermissionList(permissions) {
+  return list(permissions, 32, (permission) => permission
     && packageId(permission.key) && permission.name === 'net.https' && name(permission.reason, 240)
     && (permission.required === undefined || typeof permission.required === 'boolean')
     && list(permission.origins, 32, (origin) => {
@@ -267,11 +287,7 @@ function validateManifest(value) {
         const url = new URL(origin);
         return typeof origin === 'string' && origin === url.origin && publicHttps(url);
       } catch { return false; }
-    }) && unique(permission.origins)) || !unique(value.permissions.map(({ key }) => key)))) {
-    throw new Error('Invalid or duplicate HTTPS permission');
-  }
-  if (value.kind === 'source') validateSourceManifest(value);
-  else if (value.source !== undefined) throw new Error('Only source packages declare a resolver');
+    }) && unique(permission.origins)) && unique(permissions.map(({ key }) => key));
 }
 
 function isSafeUiDeclaration(value) {
@@ -326,6 +342,10 @@ function validPath(path) {
     && !/^(?:manifest|signature)\.json(?:\/|$)/i.test(path);
 }
 
+export function isPluginEntry(path) {
+  return validPath(path) && path.endsWith('.js');
+}
+
 async function readInput(root, relativePath, max) {
   const path = await realpath(join(root, relativePath));
   const resolved = relative(root, path);
@@ -351,8 +371,8 @@ function signaturePayload(files) {
   }));
 }
 
-// Verify our packer's exact ZIP format without extracting or executing any content.
-function readPackedFiles(bytes) {
+// Read our packer's exact ZIP format without extracting or executing any content.
+function readPackedFiles(bytes, minFiles, maxFiles) {
   const files = new Map();
   let offset = 0;
   while (offset + 30 <= bytes.length && bytes.readUInt32LE(offset) === 0x04034b50) {
@@ -360,12 +380,12 @@ function readPackedFiles(bytes) {
     const start = offset + 30 + nameLength + bytes.readUInt16LE(offset + 28);
     const end = start + bytes.readUInt32LE(offset + 18);
     const path = bytes.toString('ascii', offset + 30, offset + 30 + nameLength);
-    if (files.size === 4 || end > bytes.length || files.has(path)) throw new Error('Invalid release .nmp archive');
+    if (files.size === maxFiles || end > bytes.length || files.has(path)) throw new Error('Invalid .nmp archive');
     files.set(path, bytes.subarray(start, end));
     offset = end;
   }
   const sorted = [...files].sort(byPath);
-  if (files.size < 3 || files.size > 4 || !zip(sorted).equals(bytes)) throw new Error('Expected a signed archive from the NoraMusic pack tool');
+  if (files.size < minFiles || !zip(sorted).equals(bytes)) throw new Error('Expected an archive from the NoraMusic pack tool');
   return new Map(sorted);
 }
 
