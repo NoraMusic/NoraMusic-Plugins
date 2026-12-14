@@ -126,12 +126,34 @@ async function fetchSongDetails(net, ids) {
 function createMusicPages(net) {
   const { id, credits, countLabel, dateLabel, subtitle, rows } = catalogMusic;
   const api = (path) => fetchJson(net, `https://music.163.com/api/${path}`);
+  const albumFilters = [
+    { id: 'ALL', label: '全部' },
+    { id: 'ZH', label: '华语' },
+    { id: 'EA', label: '欧美' },
+    { id: 'JP', label: '日本' },
+    { id: 'KR', label: '韩国' },
+  ];
   const artistFilters = [
-    { id: 'all', label: '全部' },
-    { id: '7-1', label: '华语男歌手' }, { id: '7-2', label: '华语女歌手' }, { id: '7-3', label: '华语组合' },
-    { id: '96-1', label: '欧美男歌手' }, { id: '96-2', label: '欧美女歌手' }, { id: '96-3', label: '欧美组合' },
-    { id: '8-1', label: '日本男歌手' }, { id: '8-2', label: '日本女歌手' }, { id: '8-3', label: '日本组合' },
-    { id: '16-1', label: '韩国男歌手' }, { id: '16-2', label: '韩国女歌手' }, { id: '16-3', label: '韩国组合' },
+    { id: 'all', label: '全部', area: -1, type: -1 },
+    { id: 'all-1', label: '男歌手', kind: '男歌手', area: -1, type: 1 },
+    { id: 'all-2', label: '女歌手', kind: '女歌手', area: -1, type: 2 },
+    { id: 'all-3', label: '组合', kind: '组合', area: -1, type: 3 },
+    { id: '7-all', label: '华语歌手', region: '华语', area: 7, type: -1 },
+    { id: '7-1', label: '华语男歌手', region: '华语', kind: '男歌手', area: 7, type: 1 },
+    { id: '7-2', label: '华语女歌手', region: '华语', kind: '女歌手', area: 7, type: 2 },
+    { id: '7-3', label: '华语组合', region: '华语', kind: '组合', area: 7, type: 3 },
+    { id: '96-all', label: '欧美歌手', region: '欧美', area: 96, type: -1 },
+    { id: '96-1', label: '欧美男歌手', region: '欧美', kind: '男歌手', area: 96, type: 1 },
+    { id: '96-2', label: '欧美女歌手', region: '欧美', kind: '女歌手', area: 96, type: 2 },
+    { id: '96-3', label: '欧美组合', region: '欧美', kind: '组合', area: 96, type: 3 },
+    { id: '8-all', label: '日本歌手', region: '日本', area: 8, type: -1 },
+    { id: '8-1', label: '日本男歌手', region: '日本', kind: '男歌手', area: 8, type: 1 },
+    { id: '8-2', label: '日本女歌手', region: '日本', kind: '女歌手', area: 8, type: 2 },
+    { id: '8-3', label: '日本组合', region: '日本', kind: '组合', area: 8, type: 3 },
+    { id: '16-all', label: '韩国歌手', region: '韩国', area: 16, type: -1 },
+    { id: '16-1', label: '韩国男歌手', region: '韩国', kind: '男歌手', area: 16, type: 1 },
+    { id: '16-2', label: '韩国女歌手', region: '韩国', kind: '女歌手', area: 16, type: 2 },
+    { id: '16-3', label: '韩国组合', region: '韩国', kind: '组合', area: 16, type: 3 },
   ];
   const mapAlbum = (row) => {
     const date = dateLabel(row?.publishTime);
@@ -164,19 +186,19 @@ function createMusicPages(net) {
   }
 
   return catalogMusic.create({
-    albumLabel: '新碟', artistFilters,
-    async albums({ cursor, limit }) {
+    albumLabel: '新碟', albumFilters, artistFilters,
+    async albums({ selection, cursor, limit }) {
+      const area = albumFilters.some((f) => f.id === selection) ? selection : 'ALL';
       const start = readOffset(cursor);
-      const data = await api(`album/new?area=ALL&limit=${limit}&offset=${start}&total=true`);
+      const data = await api(`album/new?area=${area}&limit=${limit}&offset=${start}&total=true`);
       const items = rows(data.albums, '网易云专辑列表格式已变化');
       return paged(items, mapAlbum, start, start + items.length < Number(data.total));
     },
     async artists({ selection, initial, cursor, limit }) {
-      const active = artistFilters.some((filter) => filter.id === selection) ? selection : 'all';
-      const [area, type] = active === 'all' ? ['-1', '-1'] : active.split('-');
+      const filter = artistFilters.find((f) => f.id === selection) ?? artistFilters[0];
       const initialCode = initial && /^[A-Z]$/.test(initial) ? initial.charCodeAt(0) : -1;
       const start = readOffset(cursor);
-      const data = await loadDirectory(`area=${area}&type=${type}&initial=${initialCode}&offset=${start}&limit=${limit}&total=true`);
+      const data = await loadDirectory(`area=${filter.area}&type=${filter.type}&initial=${initialCode}&offset=${start}&limit=${limit}&total=true`);
       return { ...paged(rows(data.artists, '网易云歌手列表格式已变化'), mapArtist, start, data.more === true), initialHandled: true };
     },
     async album(key) {
@@ -359,8 +381,8 @@ module.exports = definePlugin({
           }
           case 'featured': {
             const items = await loadHomePlaylists();
-            const rest = items.slice(3, 7);
-            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+            const rest = items.slice(3, 8);
+            return listPage(rest.length >= 5 ? rest : items.slice(0, 5), { columns: 5 });
           }
           case 'new-preview': {
             const { tracks } = await fetchPlaylistDetail('3779629', 8);
@@ -382,8 +404,8 @@ module.exports = definePlugin({
             return listPage(result.items, { nextCursor: result.nextCursor, empty: '当前分类暂无歌单' });
           }
           case 'charts': {
-            const result = slice(await loadCharts(), readOffset(cursor), pageSize(limit, 18));
-            const page = listPage(result.items, { nextCursor: result.nextCursor });
+            const result = slice(await loadCharts(), readOffset(cursor), pageSize(limit, 20));
+            const page = listPage(result.items, { columns: 5, nextCursor: result.nextCursor });
             if (!cursor) page.nodes.unshift(navTabs('charts'));
             return { title: '网易云官方榜单', ...page };
           }

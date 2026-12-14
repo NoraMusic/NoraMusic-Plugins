@@ -194,8 +194,8 @@ function createMusicPages(net, kv, loadIndex) {
 
   // Other region lists can exceed the host's response limit. The server returns each category in one request.
   const artistFilters = [
-    { id: 'huayu-nan', label: '华语男歌手' }, { id: 'huayu-nv', label: '华语女歌手' }, { id: 'huayu-group', label: '华语组合' },
-    { id: 'rihan-nan', label: '日韩男歌手' }, { id: 'rihan-nv', label: '日韩女歌手' }, { id: 'rihan-group', label: '日韩组合' },
+    { id: 'huayu-nan', label: '华语男歌手', region: '华语', kind: '男歌手' }, { id: 'huayu-nv', label: '华语女歌手', region: '华语', kind: '女歌手' }, { id: 'huayu-group', label: '华语组合', region: '华语', kind: '组合' },
+    { id: 'rihan-nan', label: '日韩男歌手', region: '日韩', kind: '男歌手' }, { id: 'rihan-nv', label: '日韩女歌手', region: '日韩', kind: '女歌手' }, { id: 'rihan-group', label: '日韩组合', region: '日韩', kind: '组合' },
   ];
   const mapAlbum = (row) => ({
     // Digital releases use a different ID and detail contract.
@@ -317,7 +317,10 @@ function createMusicPages(net, kv, loadIndex) {
   }
 
   return catalogMusic.create({
-    albumLabel: '新碟', artistFilters, artistScope: '当前收录华语和日韩歌手。',
+    albumLabel: '新碟',
+    albumScope: '咪咕新碟推荐列表（不提供地区筛选与发行日期）。',
+    artistFilters,
+    artistScope: '咪咕歌手目录仅开放华语与日韩分类。', artistScope: '当前收录华语和日韩歌手。',
     async albums({ cursor, limit }) {
       return slice(await loadReleases(), offset(cursor), limit);
     },
@@ -551,8 +554,8 @@ module.exports = definePlugin({
           }
           case 'featured': {
             const items = await loadRecommendations();
-            const rest = items.slice(3, 7);
-            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+            const rest = items.slice(3, 8);
+            return listPage(rest.length >= 5 ? rest : items.slice(0, 5), { columns: 5 });
           }
           case 'new':
           case 'new-preview': {
@@ -579,10 +582,10 @@ module.exports = definePlugin({
           }
           case 'charts': {
             const ranks = await loadRankMenu().catch(() => FALLBACK_RANKS);
-            const result = slice(ranks, offset(cursor), size(limit, 18));
+            const result = slice(ranks, offset(cursor), size(limit, 20));
             const page = listPage(result.items.map(({ id, title, cover }) => ({
               playlistId: `chart-${id}`, title, curator: '咪咕音乐榜', artworkUrl: httpsUrl(cover),
-            })), { columns: 3, nextCursor: result.nextCursor });
+            })), { columns: 5, nextCursor: result.nextCursor });
             if (!cursor) page.nodes.unshift(navTabs('charts'));
             return { title: '咪咕音乐榜', ...page };
           }

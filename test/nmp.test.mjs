@@ -34,13 +34,30 @@ test('the six packed catalogs register a plugin home layout without contacting p
     assert(home.nodes.some((item) => item.children?.some((child) => child.type === 'feed')));
     const tabs = home.nodes.find((item) => item.id === 'home-tabs');
     assert(!tabs.options.some(({ id }) => id === 'roam'));
-    for (const [kind, label] of [['album', '专辑'], ['artist', '歌手']]) {
-      const tab = tabs.options.slice(0, tabs.shortcuts).find((option) => option.label === label);
+    for (const kind of ['album', 'artist']) {
+      const tab = tabs.options.slice(0, tabs.shortcuts).find((option) => option.id === `${kind}s`);
       assert.equal(tab?.action.pageId, `${kind}s`);
       const page = await open(tab.action.pageId);
       assert(page.nodes.some((item) => item.children?.some((child) =>
         child.type === 'feed' && child.pageId === `${kind}-list`)));
+      if (kind === 'album') {
+        const albumFiltersNode = page.nodes.find((item) => item.id === 'album-filters');
+        if (['wy', 'tx'].includes(catalogIds[index])) {
+          assert(albumFiltersNode?.options.length >= 4, `${catalogIds[index]} should expose album region filters`);
+        } else {
+          assert.equal(albumFiltersNode, undefined, `${catalogIds[index]} should not expose fake album filters`);
+        }
+      }
       if (kind === 'artist') {
+        const regionsNode = page.nodes.find((item) => item.id === 'artist-regions');
+        const typesNode = page.nodes.find((item) => item.id === 'artist-types');
+        if (catalogIds[index] === 'qs') {
+          assert.equal(regionsNode, undefined, 'Qishui should not expose fake artist region filters');
+          assert.equal(typesNode, undefined, 'Qishui should not expose fake artist type filters');
+        } else {
+          assert(regionsNode?.options.length >= 2, `${catalogIds[index]} should expose artist regions`);
+          assert(typesNode?.options.length >= 3, `${catalogIds[index]} should expose artist types`);
+        }
         const initials = page.nodes.find((item) => item.id === 'artist-initials');
         assert(Number.isInteger(initials?.shortcuts) && initials.shortcuts >= 0 && initials.shortcuts <= 12,
           `${catalogIds[index]} artist shortcuts must meet the desktop limit`);
@@ -139,9 +156,12 @@ test('Kugou filters artists upstream and reuses photos resolved from artist deta
   const open = (action, cursor = null, artworkJsonLookup = false) =>
     provider.home({ pageId: action.pageId, selection: action.selection, limit: 2, cursor, artworkJsonLookup });
   const artistPage = await open({ pageId: 'artists' });
-  const category = artistPage.nodes.find(({ id }) => id === 'artist-filters').options
-    .find(({ label }) => label === '日韩女歌手');
-  const categoryPage = await open(category.action);
+  const region = artistPage.nodes.find(({ id }) => id === 'artist-regions').options
+    .find(({ label }) => label === '日韩');
+  const regionPage = await open(region.action);
+  const type = regionPage.nodes.find(({ id }) => id === 'artist-types').options
+    .find(({ label }) => label === '女歌手');
+  const categoryPage = await open(type.action);
   const initials = categoryPage.nodes.find(({ id }) => id === 'artist-initials');
   const feedFor = async (letter) => {
     const filtered = await open(initials.options.find(({ id }) => id === letter).action);

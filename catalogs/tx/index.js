@@ -132,21 +132,43 @@ function createMusicPages(musicu) {
   const loadArtistSongs = (key, start, limit) => rpc('musichall.song_list_server', 'GetSingerSongList', {
     singerMid: valid(key), begin: start, num: limit, order: 1,
   });
+  const albumFilters = [
+    { id: 'all', label: '全部', area: 0 },
+    { id: 'cn', label: '内地', area: 1 },
+    { id: 'eu', label: '欧美', area: 3 },
+    { id: 'jp', label: '日本', area: 14 },
+    { id: 'kr', label: '韩国', area: 15 },
+  ];
+  const albumSorts = [
+    { id: 'default', label: '推荐', sort: 1 },
+    { id: 'newest', label: '最新', sort: 2 },
+    { id: 'hot', label: '最热', sort: 5 },
+  ];
   const artistFilters = [
     { id: 'all', label: '全部', area: -100, sex: -100 },
-    { id: 'cn-m', label: '内地男歌手', area: 200, sex: 0 },
-    { id: 'cn-f', label: '内地女歌手', area: 200, sex: 1 },
-    { id: 'cn-g', label: '内地组合', area: 200, sex: 2 },
-    { id: 'hk-m', label: '港台男歌手', area: 2, sex: 0 },
-    { id: 'hk-f', label: '港台女歌手', area: 2, sex: 1 },
-    { id: 'hk-g', label: '港台组合', area: 2, sex: 2 },
-    { id: 'eu-m', label: '欧美男歌手', area: 5, sex: 0 },
-    { id: 'eu-f', label: '欧美女歌手', area: 5, sex: 1 },
-    { id: 'eu-g', label: '欧美组合', area: 5, sex: 2 },
-    { id: 'jp-m', label: '日本男歌手', area: 4, sex: 0 },
-    { id: 'jp-f', label: '日本女歌手', area: 4, sex: 1 },
-    { id: 'kr-m', label: '韩国男歌手', area: 3, sex: 0 },
-    { id: 'kr-f', label: '韩国女歌手', area: 3, sex: 1 },
+    { id: 'all-m', label: '男歌手', kind: '男歌手', area: -100, sex: 0 },
+    { id: 'all-f', label: '女歌手', kind: '女歌手', area: -100, sex: 1 },
+    { id: 'all-g', label: '组合', kind: '组合', area: -100, sex: 2 },
+    { id: 'cn', label: '内地歌手', region: '内地', area: 200, sex: -100 },
+    { id: 'cn-m', label: '内地男歌手', region: '内地', kind: '男歌手', area: 200, sex: 0 },
+    { id: 'cn-f', label: '内地女歌手', region: '内地', kind: '女歌手', area: 200, sex: 1 },
+    { id: 'cn-g', label: '内地组合', region: '内地', kind: '组合', area: 200, sex: 2 },
+    { id: 'hk', label: '港台歌手', region: '港台', area: 2, sex: -100 },
+    { id: 'hk-m', label: '港台男歌手', region: '港台', kind: '男歌手', area: 2, sex: 0 },
+    { id: 'hk-f', label: '港台女歌手', region: '港台', kind: '女歌手', area: 2, sex: 1 },
+    { id: 'hk-g', label: '港台组合', region: '港台', kind: '组合', area: 2, sex: 2 },
+    { id: 'eu', label: '欧美歌手', region: '欧美', area: 5, sex: -100 },
+    { id: 'eu-m', label: '欧美男歌手', region: '欧美', kind: '男歌手', area: 5, sex: 0 },
+    { id: 'eu-f', label: '欧美女歌手', region: '欧美', kind: '女歌手', area: 5, sex: 1 },
+    { id: 'eu-g', label: '欧美组合', region: '欧美', kind: '组合', area: 5, sex: 2 },
+    { id: 'jp', label: '日本歌手', region: '日本', area: 4, sex: -100 },
+    { id: 'jp-m', label: '日本男歌手', region: '日本', kind: '男歌手', area: 4, sex: 0 },
+    { id: 'jp-f', label: '日本女歌手', region: '日本', kind: '女歌手', area: 4, sex: 1 },
+    { id: 'jp-g', label: '日本组合', region: '日本', kind: '组合', area: 4, sex: 2 },
+    { id: 'kr', label: '韩国歌手', region: '韩国', area: 3, sex: -100 },
+    { id: 'kr-m', label: '韩国男歌手', region: '韩国', kind: '男歌手', area: 3, sex: 0 },
+    { id: 'kr-f', label: '韩国女歌手', region: '韩国', kind: '女歌手', area: 3, sex: 1 },
+    { id: 'kr-g', label: '韩国组合', region: '韩国', kind: '组合', area: 3, sex: 2 },
   ];
   const loadDirectory = memo(async (cacheKey) => {
     const [area, sex, idx, origin] = cacheKey.split(':').map(Number);
@@ -162,11 +184,13 @@ function createMusicPages(musicu) {
   });
 
   return catalogMusic.create({
-    albumLabel: '专辑库', artistFilters,
-    async albums({ cursor, limit }) {
+    albumLabel: '专辑库', albumFilters, albumSorts, artistFilters,
+    async albums({ selection, sort, cursor, limit }) {
+      const activeArea = albumFilters.find((f) => f.id === selection) ?? albumFilters[0];
+      const activeSort = albumSorts.find((s) => s.id === sort) ?? albumSorts[0];
       const start = readOffset(cursor);
       const data = await rpc('music.web_album_library', 'get_album_by_tags', {
-        area: 0, company: -1, genre: -1, type: -1, year: -1, sort: 1, get_tags: 0, sin: start, num: limit, click_albumid: 0,
+        area: activeArea.area, company: -1, genre: -1, type: -1, year: -1, sort: activeSort.sort, get_tags: 0, sin: start, num: limit, click_albumid: 0,
       });
       return windowPage(rows(data.list, 'QQ 音乐专辑库格式已变化'), albumInfo, start, start, limit, data.total);
     },
@@ -464,8 +488,8 @@ module.exports = definePlugin({
           }
           case 'featured': {
             const items = await loadHomePlaylists();
-            const rest = items.slice(3, 7);
-            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+            const rest = items.slice(3, 8);
+            return listPage(rest.length >= 5 ? rest : items.slice(0, 5), { columns: 5 });
           }
           case 'new-preview': {
             const result = await fetchToplistDetail(27, 8, 0);

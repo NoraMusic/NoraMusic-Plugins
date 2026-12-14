@@ -36,7 +36,7 @@ const catalogHome = (() => {
     return [...unique.values()];
   }
 
-  function listPage(items, { type = 'playlist', id = 'items', layout = 'grid', columns = 4, style, empty = '当前没有内容', nextCursor = null } = {}) {
+  function listPage(items, { type = 'playlist', id = 'items', layout = 'grid', columns = 5, style, empty = '当前没有内容', nextCursor = null } = {}) {
     const cards = nodes(items, type, type === 'track' ? 'trackId' : 'playlistId', style);
     return { nodes: cards.length ? [group(id, layout, cards, columns)] : [note(empty)], nextCursor };
   }

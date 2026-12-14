@@ -200,12 +200,12 @@ function createMusicPages(net, kv) {
     `${KUGOU_API}/api/v3/${path}?version=9108&plat=0${params ? `&${params}` : ''}`));
   const artistFilters = [
     { id: '88', label: '全部', webClass: 1 },
-    { id: '1', label: '华语男歌手', webClass: 2 }, { id: '2', label: '华语女歌手', webClass: 3 },
-    { id: '3', label: '华语组合', webClass: 4 },
-    { id: '4', label: '日韩男歌手', webClass: 5 }, { id: '5', label: '日韩女歌手', webClass: 6 },
-    { id: '6', label: '日韩组合', webClass: 7 },
-    { id: '7', label: '欧美男歌手', webClass: 8 }, { id: '8', label: '欧美女歌手', webClass: 9 },
-    { id: '9', label: '欧美组合', webClass: 10 },
+    { id: '1', label: '华语男歌手', region: '华语', kind: '男歌手', webClass: 2 }, { id: '2', label: '华语女歌手', region: '华语', kind: '女歌手', webClass: 3 },
+    { id: '3', label: '华语组合', region: '华语', kind: '组合', webClass: 4 },
+    { id: '4', label: '日韩男歌手', region: '日韩', kind: '男歌手', webClass: 5 }, { id: '5', label: '日韩女歌手', region: '日韩', kind: '女歌手', webClass: 6 },
+    { id: '6', label: '日韩组合', region: '日韩', kind: '组合', webClass: 7 },
+    { id: '7', label: '欧美男歌手', region: '欧美', kind: '男歌手', webClass: 8 }, { id: '8', label: '欧美女歌手', region: '欧美', kind: '女歌手', webClass: 9 },
+    { id: '9', label: '欧美组合', region: '欧美', kind: '组合', webClass: 10 },
   ];
   const mapAlbum = (row) => ({
     id: id(row?.albumid), title: row?.albumname, artworkUrl: httpsUrl(row?.imgurl),
@@ -550,8 +550,8 @@ module.exports = definePlugin({
           }
           case 'featured': {
             const items = (await loadRecommendations(1)).items;
-            const rest = items.slice(3, 7);
-            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+            const rest = items.slice(3, 8);
+            return listPage(rest.length >= 5 ? rest : items.slice(0, 5), { columns: 5 });
           }
           case 'new':
           case 'new-preview': {
@@ -579,7 +579,7 @@ module.exports = definePlugin({
             const defs = await loadRanks().catch(() => FALLBACK_RANKS);
             const result = slice(defs, offset(cursor), size(limit, 18));
             const page = listPage(result.items.map((rank) => ({
-              ...mapRank(rank), previewTracks: rank.previewTracks?.slice(0, 4) ?? [],
+              ...mapRank(rank), previewTracks: rank.previewTracks?.slice(0, 3) ?? [],
             })), { style: 'preview', columns: 2, nextCursor: result.nextCursor });
             if (!cursor) page.nodes.unshift(navTabs('charts'));
             return { title: '酷狗排行榜', ...page };

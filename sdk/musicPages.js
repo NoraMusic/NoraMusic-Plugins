@@ -75,7 +75,7 @@ const catalogMusic = (() => {
       presentation: 'artwork-card',
     }));
     return {
-      nodes: nodes.length ? [group('items', 'grid', nodes, 6)] : cursor ? [] : [note('当前没有可显示的内容。')],
+      nodes: nodes.length ? [group('items', 'grid', nodes, type === 'album' ? 5 : 6)] : cursor ? [] : [note('当前没有可显示的内容。')],
       nextCursor: nextCursor ?? null,
     };
   }
@@ -135,23 +135,106 @@ const catalogMusic = (() => {
     return `${filterId ?? ''}::${initial}`;
   }
 
+  function parseAlbumSelection(raw, filters, sorts) {
+    const textValue = typeof raw === 'string' ? raw : '';
+    const sep = textValue.indexOf('::');
+    const rawFilter = sep >= 0 ? textValue.slice(0, sep) : textValue;
+    const rawSort = sep >= 0 ? textValue.slice(sep + 2) : '';
+    const filter = filters?.find(({ id }) => id === rawFilter) ?? filters?.[0];
+    const sort = sorts?.find(({ id }) => id === rawSort) ?? sorts?.[0];
+    return { filter, sort };
+  }
+
+  function encodeAlbumSelection(filterId, sortId, defaultSortId) {
+    if (!sortId || sortId === defaultSortId) return filterId || undefined;
+    return `${filterId ?? ''}::${sortId}`;
+  }
+
   function create({
     albums, artists, album, artist, albumTracks, artistTracks, artistAlbums,
     albumLabel = '专辑', artistLabel = '歌手', artistFilters,
+    albumFilters, albumSorts, albumScope,
     albumTrackLabel = '曲目', artistTrackLabel = '歌曲', artistAlbumLabel = '专辑',
     artistScope,
   }) {
-    const tabs = (selected) => navTabs(selected, [{ id: 'albums', label: '专辑' }, { id: 'artists', label: '歌手' }]);
+    const tabs = (selected) => navTabs(selected, [{ id: 'albums', label: albumLabel }, { id: 'artists', label: artistLabel }]);
 
     function listScreen(type, label, selection, filters, scope) {
       const pageId = `${type}s`;
       const nodes = [tabs(pageId)];
       let feedSelection = selection;
 
+      if (type === 'album' && (albumFilters?.length || albumSorts?.length)) {
+        const { filter, sort } = parseAlbumSelection(selection, albumFilters, albumSorts);
+        const defaultSortId = albumSorts?.[0]?.id;
+        feedSelection = encodeAlbumSelection(filter?.id, sort?.id, defaultSortId);
+        if (filter && albumFilters?.length) {
+          nodes.push({
+            type: 'choices', id: 'album-filters', label: '地区', selected: filter.id, shortcuts: Math.min(albumFilters.length, 10),
+            options: albumFilters.map(({ id, label: optLabel }) => ({
+              id, label: optLabel, action: openPage(pageId, encodeAlbumSelection(id, sort?.id, defaultSortId)),
+            })),
+          });
+        }
+        if (sort && albumSorts?.length) {
+          nodes.push({
+            type: 'choices', id: 'album-sorts', label: '排序', selected: sort.id, shortcuts: Math.min(albumSorts.length, 6),
+            options: albumSorts.map(({ id, label: optLabel }) => ({
+              id, label: optLabel, action: openPage(pageId, encodeAlbumSelection(filter?.id, id, defaultSortId)),
+            })),
+          });
+        }
+      }
+
       if (type === 'artist') {
         const { filter, initial } = parseArtistSelection(selection, filters);
         feedSelection = encodeArtistSelection(filter?.id, initial);
-        if (filter && filters?.length) {
+        const hasSplitFilters = Boolean(filters?.length && filters.some((f) => f.region && f.kind));
+        if (filter && hasSplitFilters) {
+          const allFilter = filters.find((f) => !f.region && !f.kind);
+          const regions = [];
+          const kinds = [];
+          if (allFilter) {
+            regions.push('全部');
+            kinds.push('全部');
+          }
+          for (const f of filters) {
+            if (f.region && !regions.includes(f.region)) regions.push(f.region);
+            if (f.kind && !kinds.includes(f.kind)) kinds.push(f.kind);
+          }
+          const activeRegion = filter.region || '全部';
+          const activeKind = filter.kind || '全部';
+          const resolveFilter = (nextRegion, nextKind, clicked) => {
+            const targetRegion = nextRegion === '全部' ? undefined : nextRegion;
+            const targetKind = nextKind === '全部' ? undefined : nextKind;
+            const exact = filters.find((f) => f.region === targetRegion && f.kind === targetKind);
+            if (exact) return exact;
+            if ((clicked === 'region' && targetRegion === undefined) || (clicked === 'kind' && targetKind === undefined)) {
+              return allFilter ?? filters[0];
+            }
+            if (clicked === 'region' && targetRegion !== undefined) {
+              return filters.find((f) => f.region === targetRegion) ?? allFilter ?? filters[0];
+            }
+            if (clicked === 'kind' && targetKind !== undefined) {
+              return filters.find((f) => f.kind === targetKind) ?? allFilter ?? filters[0];
+            }
+            return allFilter ?? filters[0];
+          };
+          nodes.push({
+            type: 'choices', id: 'artist-regions', label: '地区', selected: `region-${activeRegion}`, shortcuts: Math.min(regions.length, 10),
+            options: regions.map((r) => ({
+              id: `region-${r}`, label: r,
+              action: openPage(pageId, encodeArtistSelection(resolveFilter(r, activeKind, 'region').id, initial)),
+            })),
+          });
+          nodes.push({
+            type: 'choices', id: 'artist-types', label: '类型', selected: `type-${activeKind}`, shortcuts: Math.min(kinds.length, 10),
+            options: kinds.map((k) => ({
+              id: `type-${k}`, label: k,
+              action: openPage(pageId, encodeArtistSelection(resolveFilter(activeRegion, k, 'kind').id, initial)),
+            })),
+          });
+        } else if (filter && filters?.length) {
           nodes.push({
             type: 'choices', id: 'artist-filters', label: '歌手分类', selected: filter.id, shortcuts: Math.min(filters.length, 10),
             options: filters.map(({ id, label: optLabel }) => ({
@@ -179,6 +262,11 @@ const catalogMusic = (() => {
     }
 
     async function cardPage(load, input, type) {
+      if (type === 'album' && (albumFilters?.length || albumSorts?.length)) {
+        const { filter, sort } = parseAlbumSelection(input.selection, albumFilters, albumSorts);
+        const { items, nextCursor } = await load({ ...input, selection: filter?.id, sort: sort?.id });
+        return cards(items, type, nextCursor, input.cursor);
+      }
       if (type === 'artist') {
         const { filter, initial } = parseArtistSelection(input.selection, artistFilters);
         const baseInput = { ...input, selection: filter?.id, initial };
@@ -226,7 +314,7 @@ const catalogMusic = (() => {
       home({ pageId, selection, cursor, limit, deadline, artworkJsonLookup }) {
         const input = { selection, cursor, limit: size(limit, 24), deadline, artworkJsonLookup };
         switch (pageId) {
-          case 'albums': return listScreen('album', albumLabel);
+          case 'albums': return listScreen('album', albumLabel, selection, albumFilters, albumScope);
           case 'artists': return listScreen('artist', artistLabel, selection, artistFilters, artistScope);
           case 'album-list': return cardPage(albums, input, 'album');
           case 'artist-list': return cardPage(artists, input, 'artist');

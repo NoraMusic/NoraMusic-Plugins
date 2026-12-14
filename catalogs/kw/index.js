@@ -196,13 +196,15 @@ function createMusicPages(net) {
 
   const artistFilters = [
     { id: '0', label: '全部' },
-    { id: '1', label: '华语男歌手' }, { id: '2', label: '华语女歌手' }, { id: '3', label: '华语组合' },
-    { id: '4', label: '日韩男歌手' }, { id: '5', label: '日韩女歌手' }, { id: '6', label: '日韩组合' },
-    { id: '7', label: '欧美男歌手' }, { id: '8', label: '欧美女歌手' }, { id: '9', label: '欧美组合' },
+    { id: '1', label: '华语男歌手', region: '华语', kind: '男歌手' }, { id: '2', label: '华语女歌手', region: '华语', kind: '女歌手' }, { id: '3', label: '华语组合', region: '华语', kind: '组合' },
+    { id: '4', label: '日韩男歌手', region: '日韩', kind: '男歌手' }, { id: '5', label: '日韩女歌手', region: '日韩', kind: '女歌手' }, { id: '6', label: '日韩组合', region: '日韩', kind: '组合' },
+    { id: '7', label: '欧美男歌手', region: '欧美', kind: '男歌手' }, { id: '8', label: '欧美女歌手', region: '欧美', kind: '女歌手' }, { id: '9', label: '欧美组合', region: '欧美', kind: '组合' },
   ];
 
   return catalogMusic.create({
-    albumLabel: '热门歌手专辑', artistFilters,
+    albumLabel: '热门歌手专辑',
+    albumScope: '酷我无独立新碟筛选接口，此处展示热门歌手代表专辑聚合。',
+    artistFilters,
     async albums({ cursor, limit }) {
       return slice(await loadPopularAlbums(), offset(cursor), limit);
     },
@@ -404,8 +406,8 @@ module.exports = definePlugin({
           }
           case 'featured': {
             const items = await loadHomePlaylists();
-            const rest = items.slice(3, 7);
-            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+            const rest = items.slice(3, 8);
+            return listPage(rest.length >= 5 ? rest : items.slice(0, 5), { columns: 5 });
           }
           case 'new':
           case 'new-preview': {
@@ -430,10 +432,10 @@ module.exports = definePlugin({
           }
           case 'charts': {
             const ranks = await loadRanks().catch(() => BANG_LIST);
-            const result = slice(ranks, offset(cursor), size(limit, 18));
+            const result = slice(ranks, offset(cursor), size(limit, 20));
             const page = listPage(result.items.map(({ id, title, artworks }) => ({
               playlistId: `chart-${id}`, title, curator: '酷我排行榜', artworkUrl: artworks?.map(httpsUrl).find(Boolean),
-            })), { nextCursor: result.nextCursor });
+            })), { columns: 5, nextCursor: result.nextCursor });
             if (!cursor) page.nodes.unshift(navTabs('charts'));
             return { title: '酷我排行榜', ...page };
           }

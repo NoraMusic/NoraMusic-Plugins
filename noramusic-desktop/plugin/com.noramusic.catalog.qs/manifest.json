@@ -5,7 +5,7 @@
   "scope": "app_exclusive",
   "category": "plugin",
   "name": "汽水音乐曲库",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "author": "NoraMusic",
   "description": "接入汽水音乐主页推荐、热歌与新歌榜单、精选歌单、榜单专辑与歌手和全站搜索，支持与 LX 音源联动播放。",
   "platforms": [
@@ -24,9 +24,9 @@
     "icon": "disc-3"
   },
   "artifact": {
-    "file": "com.noramusic.catalog.qs-0.0.1.nmp",
-    "size_bytes": 155455,
-    "sha256": "84aa5179e11fdbb1eec3990f4f9f3a289f305b3a445f06e838ea3778d57291f2"
+    "file": "com.noramusic.catalog.qs-0.0.2.nmp",
+    "size_bytes": 160321,
+    "sha256": "1ffaeba02e0bf49742bf6e38bc6b1974201986003bb9d59aa889fcbc4b55bcfe"
   },
   "payload": {
     "runtime": "js-sandbox",
@@ -75,5 +75,5 @@
     "publisher": "com.noramusic",
     "icon_svg": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzJDRThDOSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMEIwOUIiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjE2IiBmaWxsPSJ1cmwoI2cpIi8+CiAgPHBhdGggZD0iTTM2IDE2djIyYTggOCAwIDEgMS01LTcuNFYyMGwxMy0zdjgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI0LjgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjIyIiBjeT0iMjAiIHI9IjMiIGZpbGw9IiNmZmYiIG9wYWNpdHk9IjAuODUiLz4KICA8Y2lyY2xlIGN4PSI0NiIgY3k9IjQyIiByPSIyLjUiIGZpbGw9IiNmZmYiIG9wYWNpdHk9IjAuNzUiLz4KPC9zdmc+Cg=="
   },
-  "updated_at": "2026-12-13T08:42:01.054Z"
+  "updated_at": "2026-12-14T14:02:57.780Z"
 }

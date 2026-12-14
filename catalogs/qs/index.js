@@ -243,6 +243,8 @@ function createMusicPages(kv, fetchChartDetail, loadTrackPage) {
 
   return catalogMusic.create({
     albumLabel: '榜单专辑', artistLabel: '榜单歌手',
+    albumScope: '来自汽水官方榜单收录专辑。',
+    artistScope: '来自汽水官方榜单收录歌手，支持按首字母快速检索。',
     albumTrackLabel: '榜单收录曲目', artistTrackLabel: '榜单与相关作品', artistAlbumLabel: '榜单收录专辑',
     async albums({ cursor, limit }) {
       const { albums } = await loadIndex();
@@ -426,8 +428,8 @@ module.exports = definePlugin({
           }
           case 'featured': {
             const items = await loadDiscoverPlaylists();
-            const rest = items.slice(3, 7);
-            return listPage(rest.length >= 4 ? rest : items.slice(0, 4), { columns: 4 });
+            const rest = items.slice(3, 8);
+            return listPage(rest.length >= 5 ? rest : items.slice(0, 5), { columns: 5 });
           }
           case 'new':
           case 'new-preview': {
@@ -476,7 +478,7 @@ module.exports = definePlugin({
             const items = await Promise.all(charts.map(async (chart) => {
               try {
                 const { playlist, tracks } = await fetchChartDetail(chart.id);
-                return { ...playlist, previewTracks: tracks.slice(0, 4) };
+                return { ...playlist, previewTracks: tracks.slice(0, 3) };
               } catch {
                 return { playlistId: `chart-${chart.id}`, title: chart.title, curator: '汽水音乐' };
               }
