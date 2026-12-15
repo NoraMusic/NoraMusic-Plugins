@@ -5,7 +5,7 @@
   "scope": "app_exclusive",
   "category": "plugin",
   "name": "酷我音乐曲库",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "author": "NoraMusic",
   "description": "接入酷我音乐主页推荐、飙升与热歌榜、热门歌单、热门歌手专辑、歌手目录和全站搜索，支持与 LX 音源联动播放。",
   "platforms": [
@@ -24,9 +24,9 @@
     "icon": "disc-3"
   },
   "artifact": {
-    "file": "com.noramusic.catalog.kw-0.0.2.nmp",
-    "size_bytes": 58575,
-    "sha256": "ddce04ccdde3ed6c217bbd399b6c678a7ba5962127785a25706b11ee65044a32"
+    "file": "com.noramusic.catalog.kw-0.0.3.nmp",
+    "size_bytes": 100743,
+    "sha256": "22a671adeb8115c34f52f2067fafee7f386260b2fcccc469b12bff10b4733534"
   },
   "payload": {
     "runtime": "js-sandbox",
@@ -71,5 +71,5 @@
     "publisher": "com.noramusic",
     "icon_svg": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGRDgzQiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNGNUE0MDAiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjE2IiBmaWxsPSJ1cmwoI2cpIi8+CiAgPHBhdGggZD0iTTE2IDM4YzMtMTQgNy0xNCAxMCAwczcgMTQgMTAtOCA3LTEwIDEyIDgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI1IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPC9zdmc+Cg=="
   },
-  "updated_at": "2026-12-14T14:02:57.780Z"
+  "updated_at": "2026-12-15T04:30:44.560Z"
 }

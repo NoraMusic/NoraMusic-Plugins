@@ -5,7 +5,7 @@
   "scope": "app_exclusive",
   "category": "plugin",
   "name": "咪咕音乐曲库",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "author": "NoraMusic",
   "description": "接入咪咕音乐主页推荐、尖叫新歌与热歌榜、精选歌单、普通新碟、华语和日韩歌手及全站搜索，支持与 LX 音源联动播放。",
   "platforms": [
@@ -24,9 +24,9 @@
     "icon": "disc-3"
   },
   "artifact": {
-    "file": "com.noramusic.catalog.mg-0.0.2.nmp",
-    "size_bytes": 164337,
-    "sha256": "05035cbaf2cb84f5b9af0a100a6d7b7de5621648e3290fe0a13294bca215a2fc"
+    "file": "com.noramusic.catalog.mg-0.0.3.nmp",
+    "size_bytes": 206505,
+    "sha256": "a3eeead10f928ce1e5832b67fdf5d9daaa987709334ddfc75f9ddaee1ddca192"
   },
   "payload": {
     "runtime": "js-sandbox",
@@ -66,5 +66,5 @@
     "publisher": "com.noramusic",
     "icon_svg": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iI0ZGM0Q2OCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNEOTAwMzIiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjE2IiBmaWxsPSJ1cmwoI2cpIi8+CiAgPHBhdGggZD0iTTE3IDQ0VjIybDE1IDE0IDE1LTE0djIyIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iNS4yIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPC9zdmc+Cg=="
   },
-  "updated_at": "2026-12-14T14:02:57.780Z"
+  "updated_at": "2026-12-15T04:30:44.560Z"
 }

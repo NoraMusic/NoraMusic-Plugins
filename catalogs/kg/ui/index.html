@@ -1,0 +1,1128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>酷狗音乐曲库</title>
+  <style>
+    :root, [data-theme="light"] {
+      --bg: transparent;
+      --canvas: #ffffff;
+      --surface-1: rgba(15, 23, 42, 0.038);
+      --surface-2: rgba(15, 23, 42, 0.072);
+      --hairline: rgba(15, 23, 42, 0.075);
+      --hairline-strong: rgba(15, 23, 42, 0.13);
+      --art-rim: rgba(15, 23, 42, 0.08);
+      --text-1: #141519;
+      --text-2: #5b606e;
+      --text-3: #8b909e;
+      --accent-vivid: #fa233b;
+      --accent-soft: rgba(250, 35, 59, 0.10);
+      --accent-text: #e01b32;
+      --glass-pop: rgba(255, 255, 255, 0.94);
+      --shadow-pop: 0 18px 44px rgba(15, 23, 42, 0.13), 0 2px 8px rgba(15, 23, 42, 0.05);
+      --shadow-art: 0 3px 12px rgba(15, 23, 42, 0.06);
+      --shadow-art-hover: 0 14px 28px rgba(15, 23, 42, 0.16), 0 3px 8px rgba(15, 23, 42, 0.06);
+      --shadow-avatar: 0 6px 18px rgba(15, 23, 42, 0.09);
+      --shadow-avatar-hover: 0 12px 26px rgba(15, 23, 42, 0.16);
+    }
+    [data-theme="dark"] {
+      --canvas: #0f1013;
+      --surface-1: rgba(255, 255, 255, 0.055);
+      --surface-2: rgba(255, 255, 255, 0.095);
+      --hairline: rgba(255, 255, 255, 0.08);
+      --hairline-strong: rgba(255, 255, 255, 0.15);
+      --art-rim: rgba(255, 255, 255, 0.10);
+      --text-1: #f3f4f6;
+      --text-2: #9ba0ac;
+      --text-3: #6c7280;
+      --glass-pop: rgba(26, 27, 33, 0.95);
+      --shadow-pop: 0 20px 50px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --shadow-art: 0 4px 14px rgba(0, 0, 0, 0.30);
+      --shadow-art-hover: 0 16px 32px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.10);
+      --shadow-avatar: 0 8px 22px rgba(0, 0, 0, 0.38);
+      --shadow-avatar-hover: 0 14px 30px rgba(0, 0, 0, 0.54);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: var(--bg);
+      color: var(--text-1);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      overflow-x: hidden;
+      overflow-y: auto;
+      user-select: none;
+    }
+    body::-webkit-scrollbar { width: 6px; }
+    body::-webkit-scrollbar-thumb { background: var(--hairline-strong); border-radius: 6px; }
+    button { font-family: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+
+    .app {
+      padding: 2px 4px 36px;
+      display: grid;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    /* Sticky Top Nav Bar with Gliding Underline */
+    .nav-bar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 44px;
+      border-bottom: 1px solid var(--hairline);
+      background: color-mix(in srgb, var(--canvas) 88%, transparent);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+    }
+    .nav-tabs {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 22px;
+      flex-wrap: wrap;
+    }
+    .nav-tab {
+      position: relative;
+      min-height: 44px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      white-space: nowrap;
+      transition: color 180ms ease;
+    }
+    .nav-tab:hover { color: var(--text-1); }
+    .nav-tab.active { color: var(--text-1); font-weight: 700; }
+    .nav-indicator {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 2.5px;
+      border-radius: 999px;
+      background: var(--accent-vivid);
+      pointer-events: none;
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .source-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: var(--surface-1);
+      color: var(--text-2);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .source-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-vivid); }
+
+    /* Back Bar for Album / Artist Detail */
+    .detail-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--hairline);
+    }
+    .back-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      background: var(--surface-1);
+      border: 1px solid var(--hairline);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-1);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 140ms ease;
+    }
+    .back-btn:hover { background: var(--surface-2); }
+    .detail-title { font-size: 15px; font-weight: 700; }
+
+    /* Stage Transition */
+    .stage {
+      display: grid;
+      gap: 22px;
+      min-width: 0;
+      animation: stageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .stage.switching {
+      opacity: 0.56;
+      transform: translateY(2px);
+      transition: opacity 140ms ease, transform 140ms ease;
+    }
+    @keyframes stageEnter {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Sections */
+    .section { display: grid; gap: 12px; min-width: 0; }
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .sec-title { font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
+    .sec-link {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      transition: color 140ms ease;
+    }
+    .sec-link:hover { color: var(--accent-text); }
+    .note-text { font-size: 12px; color: var(--text-3); line-height: 1.5; }
+
+    /* Filters (Flat Independent Pills + Grouped Popover + Single-Row A-Z) */
+    .filter-block { display: grid; gap: 10px; min-width: 0; }
+    .filter-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+      position: relative;
+    }
+    .filter-label { font-size: 12px; font-weight: 600; color: var(--text-3); min-width: 32px; flex-shrink: 0; }
+    .pill-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+    .pill {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: var(--surface-1);
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .pill:hover { background: var(--surface-2); color: var(--text-1); }
+    .pill.active {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      border-color: color-mix(in srgb, var(--accent-vivid) 20%, transparent);
+      font-weight: 600;
+    }
+    .pill.trigger {
+      background: var(--canvas);
+      color: var(--text-1);
+      border-color: var(--hairline-strong);
+      font-weight: 600;
+    }
+    .pill.trigger:hover { background: var(--surface-1); }
+
+    .cat-popover {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      width: min(560px, calc(100vw - 40px));
+      max-height: min(400px, 60vh);
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--glass-pop);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid var(--hairline-strong);
+      box-shadow: var(--shadow-pop);
+      z-index: 45;
+      display: grid;
+      gap: 10px;
+    }
+    .cat-group {
+      display: grid;
+      grid-template-columns: 54px minmax(0, 1fr);
+      gap: 8px 12px;
+      align-items: start;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--hairline);
+    }
+    .cat-group:last-child { padding-bottom: 0; border-bottom: 0; }
+    .cat-group-name { font-size: 11.5px; font-weight: 600; color: var(--text-3); padding-top: 5px; }
+    .cat-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cat-tag {
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--surface-1);
+      color: var(--text-2);
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .cat-tag:hover { background: var(--surface-2); color: var(--text-1); }
+    .cat-tag.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+
+    /* Single-Row A-Z Bar */
+    .alpha-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
+    .alpha-btn {
+      min-width: 26px;
+      height: 26px;
+      padding: 0 6px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-2);
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .alpha-btn:hover { background: var(--surface-1); color: var(--text-1); }
+    .alpha-btn.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 700; }
+
+    /* Grids */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
+      gap: 18px 16px;
+      min-width: 0;
+    }
+    .grid.artists-grid { gap: 18px 14px; }
+    .grid.tracks-grid { gap: 6px 18px; }
+    .stack { display: grid; gap: 8px; min-width: 0; }
+
+    /* Editorial Hero 3-Up */
+    .hero-card {
+      position: relative;
+      aspect-ratio: 16 / 9.2;
+      border-radius: 15px;
+      overflow: hidden;
+      background: var(--surface-1);
+      border: 1px solid var(--art-rim);
+      box-shadow: var(--shadow-art);
+      text-align: left;
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
+    }
+    .hero-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-art-hover); }
+    .hero-card img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .hero-card:hover img { transform: scale(1.05); }
+    .hero-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(0,0,0,0.04) 24%, rgba(0,0,0,0.34) 60%, rgba(0,0,0,0.82) 100%);
+    }
+    .hero-footer {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 12px;
+      color: #fff;
+      display: grid;
+      gap: 3px;
+    }
+    .hero-title { font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hero-sub { font-size: 11.5px; color: rgba(255,255,255,0.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Cover Cards (Playlists & Albums) */
+    .cover-card {
+      display: grid;
+      gap: 8px;
+      align-content: start;
+      min-width: 0;
+      text-align: left;
+    }
+    .cover-frame {
+      position: relative;
+      aspect-ratio: 1;
+      width: 100%;
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--surface-1);
+      border: 1px solid var(--art-rim);
+      box-shadow: var(--shadow-art);
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
+    }
+    .cover-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cover-card:hover .cover-frame { transform: translateY(-4px); box-shadow: var(--shadow-art-hover); }
+    .cover-card:hover .cover-frame img { transform: scale(1.06); }
+    .cover-card:active .cover-frame { transform: translateY(-1px) scale(0.98); }
+    .play-fab {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.94);
+      color: var(--accent-vivid);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transform: scale(0.9);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      transition: opacity 160ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cover-card:hover .play-fab { opacity: 1; transform: scale(1); }
+    .play-fab:hover { transform: scale(1.08); background: #fff; }
+    .card-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--text-1);
+      transition: color 160ms ease;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .cover-card:hover .card-title { color: var(--accent-text); }
+    .card-sub {
+      margin-top: -3px;
+      font-size: 11.5px;
+      color: var(--text-3);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Artist Circular Portrait Cards */
+    .artist-card {
+      display: grid;
+      justify-items: center;
+      text-align: center;
+      gap: 8px;
+      padding: 12px 10px 14px;
+      border-radius: 16px;
+      min-width: 0;
+      transition: background 200ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .artist-card:hover { background: var(--surface-1); transform: translateY(-3px); }
+    .artist-avatar {
+      width: 88%;
+      max-width: 148px;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      overflow: hidden;
+      border: 1px solid var(--art-rim);
+      background: var(--surface-1);
+      box-shadow: var(--shadow-avatar);
+      transition: box-shadow 260ms ease, border-color 200ms ease;
+    }
+    .artist-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .artist-card:hover .artist-avatar {
+      box-shadow: var(--shadow-avatar-hover);
+      border-color: color-mix(in srgb, var(--accent-vivid) 26%, var(--art-rim));
+    }
+    .artist-card:hover .artist-avatar img { transform: scale(1.06); }
+    .artist-card:active .artist-avatar { transform: scale(0.97); }
+    .artist-name {
+      width: 100%;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-1);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: color 160ms ease;
+    }
+    .artist-card:hover .artist-name { color: var(--accent-text); }
+    .artist-sub {
+      margin-top: -4px;
+      width: 100%;
+      font-size: 11.5px;
+      color: var(--text-3);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Chart Preview Cards */
+    .rank-card {
+      display: flex;
+      gap: 14px;
+      padding: 12px;
+      border-radius: 14px;
+      background: var(--surface-1);
+      border: 1px solid var(--hairline);
+      text-align: left;
+      min-width: 0;
+      transition: background 160ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease;
+    }
+    .rank-card:hover { background: var(--surface-2); border-color: var(--hairline-strong); transform: translateY(-2px); }
+    .rank-art {
+      position: relative;
+      width: 92px;
+      height: 92px;
+      border-radius: 10px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: var(--surface-2);
+    }
+    .rank-art img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1); }
+    .rank-card:hover .rank-art img { transform: scale(1.06); }
+    .rank-lines {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 7px;
+      list-style: none;
+    }
+    .rank-line {
+      font-size: 12.5px;
+      color: var(--text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .rank-line strong { color: var(--text-1); font-weight: 700; margin-right: 4px; }
+
+    /* Track Rows */
+    .track-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      min-width: 0;
+      transition: background 140ms ease;
+    }
+    .track-row:hover { background: var(--surface-1); }
+    .track-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      text-align: left;
+    }
+    .track-thumb {
+      width: 42px;
+      height: 42px;
+      border-radius: 8px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: var(--surface-2);
+      border: 1px solid var(--art-rim);
+    }
+    .track-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .track-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
+    .track-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .track-artist { font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .track-dur { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .track-acts { display: inline-flex; gap: 4px; opacity: 0; transition: opacity 140ms ease; }
+    .track-row:hover .track-acts { opacity: 1; }
+    .ic-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-2);
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .ic-btn:hover { background: var(--surface-2); color: var(--accent-text); }
+
+    /* Detail Header */
+    .detail-header {
+      display: grid;
+      grid-template-columns: 148px minmax(0, 1fr);
+      gap: 20px;
+      align-items: center;
+    }
+    .detail-cover {
+      width: 148px;
+      height: 148px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--art-rim);
+      box-shadow: var(--shadow-art);
+      background: var(--surface-1);
+    }
+    .detail-cover.circle { border-radius: 50%; }
+    .detail-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .detail-meta { display: grid; gap: 6px; min-width: 0; }
+    .detail-meta h2 { font-size: 20px; font-weight: 700; }
+
+    .empty {
+      padding: 36px 20px;
+      text-align: center;
+      border-radius: 14px;
+      background: var(--surface-1);
+      border: 1px dashed var(--hairline-strong);
+      color: var(--text-3);
+      font-size: 13px;
+    }
+    .loading-more { text-align: center; padding: 14px; font-size: 12px; color: var(--text-3); }
+    .sentinel { height: 1px; width: 100%; }
+
+    @media (max-width: 960px) {
+      .grid { grid-template-columns: repeat(min(var(--cols, 5), 4), minmax(0, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      .grid { grid-template-columns: repeat(min(var(--cols, 5), 2), minmax(0, 1fr)); }
+      .detail-header { grid-template-columns: 96px minmax(0, 1fr); }
+      .detail-cover { width: 96px; height: 96px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <div id="navSlot"></div>
+    <div id="stageSlot"></div>
+  </div>
+
+  <script>
+    const PLAY_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+    const CHEV_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>';
+    const HEART_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
+    const PLUS_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+
+    const CACHE_TTL = 60000;
+    const pageCache = new Map();
+    const historyStack = [];
+    let currentRoute = { pageId: 'home', selection: undefined };
+    let navTabsNode = null;
+    let routeSeq = 0;
+    let openPopoverId = null;
+
+    function routeKey(r) { return JSON.stringify([r.pageId, r.selection ?? null]); }
+
+    function formatMs(ms) {
+      if (!Number.isFinite(ms) || ms <= 0) return '';
+      const total = Math.floor(ms / 1000);
+      return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+    }
+
+    async function fetchPage(pageId, selection, cursor) {
+      const key = cursor == null ? routeKey({ pageId, selection }) : null;
+      if (key) {
+        const hit = pageCache.get(key);
+        if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
+      }
+      const data = await window.nora.catalog.getHome({ pageId, selection, cursor: cursor ?? null });
+      if (key) {
+        pageCache.set(key, { data, at: Date.now() });
+        if (pageCache.size > 32) pageCache.delete(pageCache.keys().next().value);
+      }
+      return data;
+    }
+
+    function runAction(action) {
+      if (!action) return;
+      openPopoverId = null;
+      if (action.type === 'openPage') {
+        navigate({ pageId: action.pageId, selection: action.selection }, true);
+      } else if (action.type === 'openPlaylist') {
+        window.nora.library.openPlaylist(action.playlistId);
+      } else if (action.type === 'playPlaylist') {
+        window.nora.player.playPlaylist(action.playlistId, Boolean(action.shuffle));
+      } else if (action.type === 'playTrack') {
+        window.nora.player.playTrack(action.key);
+      }
+    }
+
+    function updateNavIndicator() {
+      const tabsEl = document.querySelector('.nav-tabs');
+      const indEl = document.querySelector('.nav-indicator');
+      if (!tabsEl || !indEl) return;
+      const active = tabsEl.querySelector('.nav-tab.active');
+      if (!active) return;
+      const w = Math.min(24, Math.max(18, Math.round(active.offsetWidth * 0.42)));
+      const x = active.offsetLeft + (active.offsetWidth - w) / 2;
+      indEl.style.width = `${w}px`;
+      indEl.style.transform = `translateX(${x}px)`;
+    }
+
+    function renderNav(tabs, title, isDetail) {
+      const slot = document.getElementById('navSlot');
+      if (isDetail) {
+        slot.innerHTML = '';
+        const bar = document.createElement('div');
+        bar.className = 'detail-bar';
+        const back = document.createElement('button');
+        back.className = 'back-btn';
+        back.textContent = '← 返回';
+        back.onclick = () => {
+          const prev = historyStack.pop();
+          navigate(prev || { pageId: 'home' }, false);
+        };
+        const t = document.createElement('span');
+        t.className = 'detail-title';
+        t.textContent = title || '详情';
+        bar.append(back, t);
+        slot.append(bar);
+        return;
+      }
+
+      if (!tabs) return;
+      navTabsNode = tabs;
+      let bar = slot.querySelector('.nav-bar');
+      if (!bar) {
+        slot.innerHTML = '';
+        bar = document.createElement('div');
+        bar.className = 'nav-bar';
+        const tabsWrap = document.createElement('div');
+        tabsWrap.className = 'nav-tabs';
+        const ind = document.createElement('span');
+        ind.className = 'nav-indicator';
+        tabsWrap.append(ind);
+        const pill = document.createElement('span');
+        pill.className = 'source-pill';
+        pill.innerHTML = `<span class="source-dot"></span><span>${window.nora.pluginName || document.title}</span>`;
+        bar.append(tabsWrap, pill);
+        slot.append(bar);
+      }
+      const tabsWrap = bar.querySelector('.nav-tabs');
+      const ind = tabsWrap.querySelector('.nav-indicator');
+      tabsWrap.querySelectorAll('.nav-tab').forEach((n) => n.remove());
+      for (const opt of tabs.options.slice(0, tabs.shortcuts || 8)) {
+        const btn = document.createElement('button');
+        btn.className = `nav-tab${opt.id === tabs.selected ? ' active' : ''}`;
+        btn.textContent = opt.label;
+        btn.onclick = () => runAction(opt.action);
+        tabsWrap.insertBefore(btn, ind);
+      }
+      requestAnimationFrame(updateNavIndicator);
+    }
+
+    function renderChoices(node) {
+      if (node.id === 'artist-initials') {
+        const bar = document.createElement('div');
+        bar.className = 'alpha-bar';
+        for (const opt of node.options) {
+          const b = document.createElement('button');
+          b.className = `alpha-btn${opt.id === node.selected ? ' active' : ''}`;
+          b.textContent = opt.label;
+          b.onclick = () => runAction(opt.action);
+          bar.append(b);
+        }
+        return bar;
+      }
+
+      const row = document.createElement('div');
+      row.className = 'filter-row';
+      const labeled = ['artist-regions', 'artist-types', 'album-filters', 'album-sorts'].includes(node.id);
+      if (labeled) {
+        const lbl = document.createElement('span');
+        lbl.className = 'filter-label';
+        lbl.textContent = node.label;
+        row.append(lbl);
+      }
+
+      const shortcuts = node.options.slice(0, node.shortcuts || 8);
+      const overflow = node.options.slice(node.shortcuts || 8);
+      const activeOverflow = overflow.find((o) => o.id === node.selected);
+
+      const group = document.createElement('div');
+      group.className = 'pill-group';
+
+      if (overflow.length > 0) {
+        const trig = document.createElement('button');
+        trig.className = `pill trigger${activeOverflow ? ' active' : ''}`;
+        trig.innerHTML = `<span>${activeOverflow ? activeOverflow.label : '全部分类'}</span>${CHEV_SVG}`;
+        trig.onclick = (e) => {
+          e.stopPropagation();
+          const existing = row.querySelector('.cat-popover');
+          if (existing) { existing.remove(); openPopoverId = null; return; }
+          document.querySelectorAll('.cat-popover').forEach((p) => p.remove());
+          openPopoverId = node.id;
+          const pop = document.createElement('div');
+          pop.className = 'cat-popover';
+          const groups = new Map();
+          for (const opt of node.options) {
+            if (opt.id === 'all') continue;
+            const g = (opt.group || '').trim() || '其他';
+            if (!groups.has(g)) groups.set(g, []);
+            groups.get(g).push(opt);
+          }
+          for (const [gName, items] of groups) {
+            const gEl = document.createElement('div');
+            gEl.className = 'cat-group';
+            const nEl = document.createElement('span');
+            nEl.className = 'cat-group-name';
+            nEl.textContent = gName;
+            const tEl = document.createElement('div');
+            tEl.className = 'cat-tags';
+            for (const opt of items) {
+              const tag = document.createElement('button');
+              tag.className = `cat-tag${opt.id === node.selected ? ' active' : ''}`;
+              tag.textContent = opt.label;
+              tag.onclick = () => { pop.remove(); runAction(opt.action); };
+              tEl.append(tag);
+            }
+            gEl.append(nEl, tEl);
+            pop.append(gEl);
+          }
+          row.append(pop);
+        };
+        group.append(trig);
+      }
+
+      for (const opt of shortcuts) {
+        const btn = document.createElement('button');
+        btn.className = `pill${opt.id === node.selected ? ' active' : ''}`;
+        btn.textContent = opt.label;
+        btn.onclick = () => runAction(opt.action);
+        group.append(btn);
+      }
+      row.append(group);
+      return row;
+    }
+
+    function renderNode(node) {
+      switch (node.type) {
+        case 'text': {
+          const p = document.createElement('p');
+          p.className = 'note-text';
+          p.textContent = node.text;
+          return p;
+        }
+        case 'choices':
+          return renderChoices(node);
+        case 'section': {
+          const sec = document.createElement('section');
+          sec.className = 'section';
+          if (node.title || node.link) {
+            const head = document.createElement('div');
+            head.className = 'sec-head';
+            if (node.title) {
+              const h = document.createElement('h3');
+              h.className = 'sec-title';
+              h.textContent = node.title;
+              head.append(h);
+            }
+            if (node.link) {
+              const a = document.createElement('button');
+              a.className = 'sec-link';
+              a.textContent = `${node.link.label} ›`;
+              a.onclick = () => runAction(node.link.action);
+              head.append(a);
+            }
+            sec.append(head);
+          }
+          for (const child of node.children || []) {
+            const el = renderNode(child);
+            if (el) sec.append(el);
+          }
+          return sec;
+        }
+        case 'playlist': {
+          const pl = node.playlist;
+          if (node.style === 'feature') {
+            const btn = document.createElement('button');
+            btn.className = 'hero-card';
+            btn.innerHTML = `<img src="${pl.artwork?.url || ''}" alt="" loading="lazy"><div class="hero-scrim"></div><div class="hero-footer"><div class="hero-title"></div><div class="hero-sub"></div></div>`;
+            btn.querySelector('.hero-title').textContent = pl.name;
+            btn.querySelector('.hero-sub').textContent = pl.subtitle || '';
+            btn.onclick = () => runAction({ type: 'openPlaylist', playlistId: pl.id });
+            return btn;
+          }
+          if (node.style === 'preview') {
+            const btn = document.createElement('button');
+            btn.className = 'rank-card';
+            btn.innerHTML = `<div class="rank-art"><img src="${pl.artwork?.url || ''}" alt="" loading="lazy"></div><ol class="rank-lines"></ol>`;
+            const ol = btn.querySelector('.rank-lines');
+            (node.previewTracks || []).slice(0, 3).forEach((t, i) => {
+              const li = document.createElement('li');
+              li.className = 'rank-line';
+              li.innerHTML = `<strong>${i + 1}</strong>`;
+              li.append(document.createTextNode(`${t.title}${t.artistText ? ` — ${t.artistText}` : ''}`));
+              ol.append(li);
+            });
+            btn.onclick = () => runAction({ type: 'openPlaylist', playlistId: pl.id });
+            return btn;
+          }
+          const card = document.createElement('button');
+          card.className = 'cover-card';
+          card.innerHTML = `<div class="cover-frame"><img src="${pl.artwork?.url || ''}" alt="" loading="lazy"><span class="play-fab" title="播放歌单">${PLAY_SVG}</span></div><div class="card-title"></div>${pl.subtitle ? '<div class="card-sub"></div>' : ''}`;
+          card.querySelector('.card-title').textContent = pl.name;
+          if (pl.subtitle) card.querySelector('.card-sub').textContent = pl.subtitle;
+          card.querySelector('.play-fab').onclick = (e) => { e.stopPropagation(); runAction({ type: 'playPlaylist', playlistId: pl.id }); };
+          card.onclick = () => runAction({ type: 'openPlaylist', playlistId: pl.id });
+          return card;
+        }
+        case 'track': {
+          const tr = node.track;
+          const row = document.createElement('div');
+          row.className = 'track-row';
+          const main = document.createElement('button');
+          main.className = 'track-main';
+          main.innerHTML = `<span class="track-thumb"><img src="${tr.artwork?.url || ''}" alt="" loading="lazy"></span><span class="track-info"><span class="track-title"></span><span class="track-artist"></span></span><span class="track-dur">${formatMs(tr.durationMs)}</span>`;
+          main.querySelector('.track-title').textContent = tr.title;
+          main.querySelector('.track-artist').textContent = tr.artistText || '';
+          main.onclick = () => runAction({ type: 'playTrack', key: tr.key });
+          const acts = document.createElement('span');
+          acts.className = 'track-acts';
+          const fav = document.createElement('button');
+          fav.className = 'ic-btn';
+          fav.title = '喜爱';
+          fav.innerHTML = HEART_SVG;
+          fav.onclick = () => window.nora.library.setFavorite(tr.key, true);
+          const add = document.createElement('button');
+          add.className = 'ic-btn';
+          add.title = '加入歌单';
+          add.innerHTML = PLUS_SVG;
+          add.onclick = () => window.nora.library.addToPlaylist([tr.key]);
+          acts.append(fav, add);
+          row.append(main, acts);
+          return row;
+        }
+        case 'group': {
+          if (node.presentation === 'artwork-header') {
+            const imgNode = node.children.find((c) => c.type === 'image');
+            const metaGroup = node.children.find((c) => c.type === 'group');
+            const box = document.createElement('div');
+            box.className = 'detail-header';
+            const cov = document.createElement('div');
+            cov.className = `detail-cover${imgNode?.shape === 'circle' ? ' circle' : ''}`;
+            cov.innerHTML = `<img src="${imgNode?.artwork?.url || ''}" alt="">`;
+            const meta = document.createElement('div');
+            meta.className = 'detail-meta';
+            for (const t of metaGroup?.children || []) {
+              const p = document.createElement('p');
+              p.className = 'note-text';
+              p.textContent = t.text;
+              meta.append(p);
+            }
+            box.append(cov, meta);
+            return box;
+          }
+          if (node.presentation === 'artwork-card') {
+            const imgNode = node.children.find((c) => c.type === 'image');
+            const texts = node.children.filter((c) => c.type === 'text');
+            const isCircle = imgNode?.shape === 'circle';
+            const btn = document.createElement('button');
+            btn.className = isCircle ? 'artist-card' : 'cover-card';
+            if (isCircle) {
+              btn.innerHTML = `<div class="artist-avatar"><img src="${imgNode?.artwork?.url || ''}" alt="" loading="lazy"></div><div class="artist-name"></div>${texts[1] ? '<div class="artist-sub"></div>' : ''}`;
+              btn.querySelector('.artist-name').textContent = texts[0]?.text || '';
+              if (texts[1]) btn.querySelector('.artist-sub').textContent = texts[1].text;
+            } else {
+              btn.innerHTML = `<div class="cover-frame"><img src="${imgNode?.artwork?.url || ''}" alt="" loading="lazy"></div><div class="card-title"></div>${texts[1] ? '<div class="card-sub"></div>' : ''}`;
+              btn.querySelector('.card-title').textContent = texts[0]?.text || '';
+              if (texts[1]) btn.querySelector('.card-sub').textContent = texts[1].text;
+            }
+            if (imgNode?.action) btn.onclick = () => runAction(imgNode.action);
+            return btn;
+          }
+          const wrap = document.createElement('div');
+          const hasCircle = node.children.some((c) => c.presentation === 'artwork-card' && c.children?.some((x) => x.shape === 'circle'));
+          const hasTracks = node.children.every((c) => c.type === 'track');
+          if (node.layout === 'grid') {
+            wrap.className = `grid${hasCircle ? ' artists-grid' : hasTracks ? ' tracks-grid' : ''}`;
+            wrap.style.setProperty('--cols', String(node.columns || 5));
+          } else {
+            wrap.className = 'stack';
+          }
+          for (const child of node.children || []) {
+            const el = renderNode(child);
+            if (el) wrap.append(el);
+          }
+          return wrap;
+        }
+        case 'feed':
+          return createFeedHost(node);
+        default:
+          return null;
+      }
+    }
+
+    function createFeedHost(feedNode) {
+      const host = document.createElement('div');
+      host.className = 'stack';
+      let cursor = null;
+      let loading = false;
+      let done = false;
+      let gridTarget = null;
+
+      async function loadNext() {
+        if (loading || done) return;
+        loading = true;
+        try {
+          const page = await fetchPage(feedNode.pageId, feedNode.selection, cursor);
+          for (const n of page.nodes || []) {
+            // Seamlessly merge paginated grid children into the same CSS grid (zero mid-grid gaps)
+            if (cursor !== null && gridTarget && n.type === 'group' && n.layout === 'grid') {
+              for (const child of n.children || []) {
+                const el = renderNode(child);
+                if (el) gridTarget.append(el);
+              }
+            } else {
+              const el = renderNode(n);
+              if (el) {
+                host.append(el);
+                if (n.type === 'group' && n.layout === 'grid') gridTarget = el;
+              }
+            }
+          }
+          cursor = page.nextCursor || null;
+          if (!cursor) {
+            done = true;
+            sentinel.remove();
+          }
+        } catch (err) {
+          if (cursor === null) {
+            host.innerHTML = `<div class="empty">${err.message || '加载失败'}</div>`;
+          }
+          done = true;
+        } finally {
+          loading = false;
+        }
+      }
+
+      const sentinel = document.createElement('div');
+      sentinel.className = 'sentinel';
+      host.append(sentinel);
+
+      const io = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void loadNext();
+        }
+      }, { rootMargin: '320px 0px' });
+      io.observe(sentinel);
+      return host;
+    }
+
+    async function navigate(route, pushHistory) {
+      if (pushHistory && routeKey(currentRoute) !== routeKey(route)) {
+        historyStack.push(currentRoute);
+      }
+      const pageChanged = currentRoute.pageId !== route.pageId;
+      currentRoute = route;
+      const seq = ++routeSeq;
+
+      const stageSlot = document.getElementById('stageSlot');
+      const prevStage = stageSlot.querySelector('.stage');
+      if (prevStage) prevStage.classList.add('switching');
+
+      // Optimistically glide the tab underline immediately
+      if (navTabsNode && navTabsNode.options.some((o) => o.id === route.pageId)) {
+        renderNav({ ...navTabsNode, selected: route.pageId }, undefined, false);
+      }
+      if (pageChanged) window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      try {
+        const page = await fetchPage(route.pageId, route.selection, null);
+        if (seq !== routeSeq) return;
+
+        const tabsNode = (page.nodes || []).find((n) => n.type === 'choices' && n.id === 'home-tabs');
+        const isDetail = !tabsNode && ['album', 'artist'].includes(route.pageId);
+        renderNav(tabsNode, page.title, isDetail);
+
+        const stage = document.createElement('div');
+        stage.className = 'stage';
+
+        const filterNodes = [];
+        const bodyNodes = [];
+        for (const n of page.nodes || []) {
+          if (n.type === 'choices' && n.id === 'home-tabs') continue;
+          if (n.type === 'choices') filterNodes.push(n);
+          else bodyNodes.push(n);
+        }
+
+        if (filterNodes.length) {
+          const fb = document.createElement('div');
+          fb.className = 'filter-block';
+          for (const fn of filterNodes) fb.append(renderNode(fn));
+          stage.append(fb);
+        }
+
+        let gridTarget = null;
+        for (const bn of bodyNodes) {
+          const el = renderNode(bn);
+          if (el) {
+            stage.append(el);
+            if (bn.type === 'group' && bn.layout === 'grid') gridTarget = el;
+          }
+        }
+
+        // Top-level cursor pagination (e.g. charts page)
+        if (page.nextCursor) {
+          let nextCursor = page.nextCursor;
+          let loadingMore = false;
+          const sentinel = document.createElement('div');
+          sentinel.className = 'sentinel';
+          stage.append(sentinel);
+          const io = new IntersectionObserver(async (entries) => {
+            if (!entries.some((e) => e.isIntersecting) || loadingMore || !nextCursor || seq !== routeSeq) return;
+            loadingMore = true;
+            try {
+              const more = await fetchPage(route.pageId, route.selection, nextCursor);
+              if (seq !== routeSeq) return;
+              for (const n of more.nodes || []) {
+                if (gridTarget && n.type === 'group' && n.layout === 'grid') {
+                  for (const child of n.children || []) {
+                    const el = renderNode(child);
+                    if (el) gridTarget.append(el);
+                  }
+                } else {
+                  const el = renderNode(n);
+                  if (el) stage.insertBefore(el, sentinel);
+                }
+              }
+              nextCursor = more.nextCursor || null;
+              if (!nextCursor) { io.disconnect(); sentinel.remove(); }
+            } finally {
+              loadingMore = false;
+            }
+          }, { rootMargin: '320px 0px' });
+          io.observe(sentinel);
+        }
+
+        stageSlot.innerHTML = '';
+        stageSlot.append(stage);
+      } catch (err) {
+        if (seq !== routeSeq) return;
+        stageSlot.innerHTML = `<div class="empty">${err.message || '页面加载失败'}</div>`;
+      }
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.filter-row')) {
+        document.querySelectorAll('.cat-popover').forEach((p) => p.remove());
+        openPopoverId = null;
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.cat-popover').forEach((p) => p.remove());
+        openPopoverId = null;
+      }
+    });
+    window.addEventListener('resize', () => requestAnimationFrame(updateNavIndicator));
+
+    void navigate({ pageId: 'home' }, false);
+  </script>
+</body>
+</html>
