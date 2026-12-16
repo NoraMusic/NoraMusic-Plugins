@@ -88,15 +88,15 @@
     {
       "id": "com.noramusic.source.luoxue",
       "publisherId": "com.noramusic.examples",
-      "version": "0.0.1",
+      "version": "0.0.3",
       "minAppVersion": "0.0.1",
       "apiVersion": 1,
-      "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/main/packages/com.noramusic.source.luoxue-0.0.1.nmp",
-      "sha256": "5b8e3e8205dbdc30812a3c6d21a5cc40c9c65e8ed21d53f1a7b5ec13fdac687b",
-      "sizeBytes": 1375,
+      "url": "https://raw.githubusercontent.com/NoraMusic/NoraMusic-Plugins/main/packages/com.noramusic.source.luoxue-0.0.3.nmp",
+      "sha256": "85d28bf20ea1c5dab73cc831c0187eb508d2e3b61a536086fed5d6114fd333a5",
+      "sizeBytes": 32436,
       "name": "洛雪音源",
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzU2QzhGRiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMyRTg2REUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjE2IiBmaWxsPSJ1cmwoI2cpIi8+CiAgPHBhdGggZD0iTTMyIDE0djM2TTE2LjQgMjNsMzEuMiAxOE00Ny42IDIzTDE2LjQgNDEiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjMyIiBjeT0iMzIiIHI9IjUiIGZpbGw9IiNmZmYiLz4KPC9zdmc+Cg==",
-      "description": "导入并管理洛雪自定义音源。支持本地 .js 文件和 HTTPS 链接。插件不附带任何音源。",
+      "description": "导入并管理洛雪自定义音源，支持新版本提醒与在线升级。支持本地 .js 文件和 HTTPS 链接。插件不附带任何音源。",
       "kind": "source"
     }
   ]

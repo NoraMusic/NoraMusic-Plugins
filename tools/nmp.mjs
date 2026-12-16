@@ -95,11 +95,7 @@ export function pack({ manifest, source, iconBytes, uiHtmlBytes }, privateKey) {
     files.push(['signature.json', Buffer.from(json({
       alg: 'Ed25519', keyId, signature: sign(null, signaturePayload(files), privateKey).toString('base64'),
     }))]);
-    if (manifest.ui?.home && !manifest.ui.home.startsWith('https://')) {
-    if (!uiHtmlBytes?.length) throw new Error(`Missing UI HTML file: ${manifest.ui.home}`);
-    files.push([manifest.ui.home, Buffer.from(uiHtmlBytes)]);
-  }
-  files.sort(byPath);
+    files.sort(byPath);
   }
   const bytes = zip(files);
   return {
